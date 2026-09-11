@@ -306,7 +306,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
                 ),
               ] else
                 TileLayer(
-                  urlTemplate: 'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                   userAgentPackageName: 'com.samal.nav',
                   maxZoom: 19,
                 ),
@@ -365,8 +365,8 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
                         _filteredPlaces[_focusedPlaceIndex!] == place;
                     return Marker(
                       point: place.coords,
-                      width: isFocused ? 200 : 160,
-                      height: isFocused ? 38 : 30,
+                      width: isFocused ? 36 : 28,
+                      height: isFocused ? 36 : 28,
                       alignment: Alignment.center,
                       child: _DroppingMarker(
                         delay: Duration(milliseconds: 20 * i),
@@ -1153,43 +1153,28 @@ class _GoogleMapPoiMarker extends StatelessWidget {
       duration: const Duration(milliseconds: 200),
       scale: isFocused ? 1.12 : 1.0,
       curve: Curves.easeOutCubic,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          // Small Category Icon Badge (no shadow, clean badge)
-          Container(
-            width: isFocused ? 22 : 18,
-            height: isFocused ? 22 : 18,
-            decoration: BoxDecoration(
-              color: categoryColor,
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.white, width: 1.2),
+      child: Container(
+        width: isFocused ? 28 : 22,
+        height: isFocused ? 28 : 22,
+        decoration: BoxDecoration(
+          color: categoryColor,
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white, width: 1.5),
+          boxShadow: [
+            BoxShadow(
+              color: categoryColor.withValues(alpha: 0.4),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
             ),
-            child: Center(
-              child: Icon(
-                iconData,
-                size: isFocused ? 12 : 10,
-                color: Colors.white,
-              ),
-            ),
+          ],
+        ),
+        child: Center(
+          child: Icon(
+            iconData,
+            size: isFocused ? 14 : 11,
+            color: Colors.white,
           ),
-          const SizedBox(width: 4),
-          // Category-colored font for place name (pure font only, no shadow, no background)
-          Flexible(
-            child: Text(
-              place.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: categoryColor,
-                fontSize: isFocused ? 12.5 : 11,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.2,
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
