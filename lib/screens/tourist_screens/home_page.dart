@@ -335,6 +335,12 @@ class _HomePageState extends State<HomePage> {
   Future<void> _loadPlaces() async {
     try {
       final records = await DestinationService.getAll();
+      debugPrint('HomePage: Loaded ${records.length} destinations from service');
+      if (records.isNotEmpty) {
+        for (final r in records.take(3)) {
+          debugPrint('  → ${r.name} | category=${r.category} | status=${r.status}');
+        }
+      }
       if (mounted && records.isNotEmpty) {
         setState(() {
           _places = records.map((r) => Place.fromRecord(r)).toList();

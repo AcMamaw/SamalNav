@@ -38,10 +38,14 @@ class DestinationService {
           .select()
           .order('name');
 
-      final records = (data as List)
+      debugPrint('DestinationService: Supabase returned ${(data as List).length} raw rows');
+
+      final records = (data)
           .map((row) => DestinationRecord.fromJson(row as Map<String, dynamic>))
           .where((d) => d.isActive)
           .toList();
+
+      debugPrint('DestinationService: ${records.length} active records after filtering');
 
       if (records.isNotEmpty) {
         _cache = records;
@@ -51,6 +55,8 @@ class DestinationService {
     } catch (e) {
       debugPrint('DestinationService.getAll: Supabase fetch failed: $e');
     }
+
+    debugPrint('DestinationService: Using fallback hardcoded data');
 
     // Fallback to hardcoded data
     final fallback = _fallbackDestinations;
