@@ -303,12 +303,13 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
-  String _selectedCategory = 'Beach';
+  String _selectedCategory = 'All';
   late List<Place> _places;
   late Timer _clockTimer;
   DateTime _now = DateTime.now();
 
   final _categories = [
+    {'name': 'All', 'icon': Icons.explore_rounded},
     {'name': 'Beach', 'icon': Icons.beach_access_rounded},
     {'name': 'Resort', 'icon': Icons.villa_rounded},
     {'name': 'Falls', 'icon': Icons.water_drop_rounded},
@@ -358,8 +359,10 @@ class _HomePageState extends State<HomePage> {
     super.dispose();
   }
 
-  List<Place> get _filteredByCategory =>
-      _places.where((p) => p.category.toLowerCase() == _selectedCategory.toLowerCase()).toList();
+  List<Place> get _filteredByCategory {
+    if (_selectedCategory == 'All') return _places;
+    return _places.where((p) => p.category.toLowerCase() == _selectedCategory.toLowerCase()).toList();
+  }
 
   List<Place> get _favoritePlaces => _places.where((p) => p.isLiked).toList();
 
