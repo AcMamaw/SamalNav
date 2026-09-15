@@ -880,18 +880,19 @@ class _HomePageState extends State<HomePage> {
                           showDialog(
                             context: context,
                             builder: (context) => AlertDialog(
+                              backgroundColor: Colors.white,
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                              title: const Text('Estimated Expenses', style: TextStyle(color: _P.deepNavy, fontWeight: FontWeight.bold)),
+                              title: const Text('Estimated Expenses', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
                               content: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [const Text('Entrance Fee'), Text(place.price.replaceAll(' entrance', ''), style: const TextStyle(fontWeight: FontWeight.bold))]),
+                                  Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [const Text('Entrance Fee', style: TextStyle(color: Colors.black)), Text(place.price.replaceAll(' entrance', ''), style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold))]),
                                   const SizedBox(height: 12),
-                                  const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Cottage (Day tour)'), Text('₱500 - ₱1,500', style: TextStyle(fontWeight: FontWeight.bold))]),
+                                  const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Cottage (Day tour)', style: TextStyle(color: Colors.black)), Text('₱500 - ₱1,500', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold))]),
                                   const SizedBox(height: 12),
-                                  const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Table / Chairs'), Text('₱150 - ₱300', style: TextStyle(fontWeight: FontWeight.bold))]),
+                                  const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Table / Chairs', style: TextStyle(color: Colors.black)), Text('₱150 - ₱300', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold))]),
                                   const SizedBox(height: 12),
-                                  const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Environmental Fee'), Text('₱50', style: TextStyle(fontWeight: FontWeight.bold))]),
+                                  const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Environmental Fee', style: TextStyle(color: Colors.black)), Text('₱50', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold))]),
                                 ],
                               ),
                               actions: [
@@ -951,12 +952,12 @@ class _HomePageState extends State<HomePage> {
                         },
                         child: Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 28,
-                            vertical: 14,
+                            horizontal: 20,
+                            vertical: 12,
                           ),
                           decoration: BoxDecoration(
                             color: _P.blue,
-                            borderRadius: BorderRadius.circular(50),
+                            borderRadius: BorderRadius.circular(12),
                           ),
                           child: const Row(
                             mainAxisSize: MainAxisSize.min,
