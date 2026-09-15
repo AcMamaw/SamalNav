@@ -359,7 +359,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   List<Place> get _filteredByCategory =>
-      _places.where((p) => p.category == _selectedCategory).toList();
+      _places.where((p) => p.category.toLowerCase() == _selectedCategory.toLowerCase()).toList();
 
   List<Place> get _favoritePlaces => _places.where((p) => p.isLiked).toList();
 

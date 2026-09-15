@@ -41,16 +41,32 @@ class DestinationService {
       debugPrint('DestinationService: Supabase returned ${(data as List).length} raw rows');
 
       final records = (data)
-          .map((row) => DestinationRecord.fromJson(row as Map<String, dynamic>))
+          .map((row) => DestinationRecord.fromJson(row))
           .where((d) => d.isActive)
           .toList();
 
       debugPrint('DestinationService: ${records.length} active records after filtering');
 
       if (records.isNotEmpty) {
-        _cache = records;
+        // Merge with fallback data to ensure a rich catalog even if Supabase only has a few test records.
+        // We use the 'name' to prevent duplicates (Supabase records override fallback ones).
+        final Map<String, DestinationRecord> merged = {};
+        
+        // Add fallback first
+        for (final fallbackItem in _fallbackDestinations) {
+          merged[fallbackItem.name.toLowerCase()] = fallbackItem;
+        }
+        
+        // Override with Supabase data
+        for (final r in records) {
+          merged[r.name.toLowerCase()] = r;
+        }
+
+        final finalRecords = merged.values.toList();
+        
+        _cache = finalRecords;
         _cacheTime = DateTime.now();
-        return records;
+        return finalRecords;
       }
     } catch (e) {
       debugPrint('DestinationService.getAll: Supabase fetch failed: $e');
