@@ -791,9 +791,9 @@ class _HomePageState extends State<HomePage> {
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
-                          children: (place.category.toLowerCase() == 'beach' || place.category.toLowerCase() == 'island' || place.category.toLowerCase() == 'resort')
+                          children: ((place.category.toLowerCase() == 'beach' || place.category.toLowerCase() == 'island' || place.category.toLowerCase() == 'resort')
                               ? ['Swimming', 'Snorkeling', 'Island Hopping', 'Kayaking']
-                              : ['Trekking', 'Sightseeing', 'Photography', 'Camping']
+                              : ['Trekking', 'Sightseeing', 'Photography', 'Camping'])
                               .map((act) => Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                                     decoration: BoxDecoration(
