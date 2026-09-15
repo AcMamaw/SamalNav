@@ -358,38 +358,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
               // ── Place Markers ──────────────────────────────────
               MarkerLayer(
                 markers: [
-                  ..._filteredPlaces.asMap().entries.map((entry) {
-                    final i = entry.key;
-                    final place = entry.value;
-                    final isFocused = _focusedPlaceIndex != null &&
-                        _filteredPlaces[_focusedPlaceIndex!] == place;
-                    return Marker(
-                      point: place.coords,
-                      width: isFocused ? 36 : 28,
-                      height: isFocused ? 36 : 28,
-                      alignment: Alignment.center,
-                      child: _DroppingMarker(
-                        delay: Duration(milliseconds: 20 * i),
-                        controller: _markerDropController,
-                        child: GestureDetector(
-                          onTap: place.isClosed
-                              ? null
-                              : () {
-                                  if (_focusedPlaceIndex == i) {
-                                    _showMarkerDetail(place);
-                                  } else {
-                                    _onSuggestionTap(i, place);
-                                  }
-                                },
-                          child: _GoogleMapPoiMarker(
-                            place: place,
-                            isFocused: isFocused,
-                            isSatelliteMode: _isSatelliteMode,
-                          ),
-                        ),
-                      ),
-                    );
-                  }),
+                  // Place markers removed per user request
                   if (_currentLocation != null)
                     Marker(
                       point: _currentLocation!,
