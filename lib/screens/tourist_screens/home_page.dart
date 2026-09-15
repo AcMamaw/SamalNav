@@ -723,44 +723,119 @@ class _HomePageState extends State<HomePage> {
                       ),
                     ),
                   const SizedBox(height: 24),
-                  // Category chip
                   Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 7,
-                    ),
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: _P.iceBlue,
-                      borderRadius: BorderRadius.circular(50),
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: Colors.grey.shade200),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.03),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
                     ),
-                    child: Text(
-                      place.category,
-                      style: const TextStyle(
-                        color: _P.deepNavy,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'About this spot',
+                              style: TextStyle(
+                                color: _P.deepNavy,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: _P.iceBlue,
+                                borderRadius: BorderRadius.circular(50),
+                              ),
+                              child: Text(
+                                place.category,
+                                style: const TextStyle(
+                                  color: _P.deepNavy,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          place.description,
+                          style: const TextStyle(
+                            color: _P.inkSoft,
+                            fontSize: 14,
+                            height: 1.5,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        const Text(
+                          'Activities Offered',
+                          style: TextStyle(
+                            color: _P.deepNavy,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: (place.category.toLowerCase() == 'beach' || place.category.toLowerCase() == 'island' || place.category.toLowerCase() == 'resort')
+                              ? ['Swimming', 'Snorkeling', 'Island Hopping', 'Kayaking']
+                              : ['Trekking', 'Sightseeing', 'Photography', 'Camping']
+                              .map((act) => Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: Colors.grey.shade100,
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(color: Colors.grey.shade300),
+                                    ),
+                                    child: Text(
+                                      act,
+                                      style: TextStyle(color: Colors.grey.shade800, fontSize: 12, fontWeight: FontWeight.w600),
+                                    ),
+                                  ))
+                              .toList(),
+                        ),
+                        const SizedBox(height: 16),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: _P.iceBlue.withValues(alpha: 0.5),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.storefront_rounded, color: _P.blue, size: 20),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'Owner: ${place.owner}',
+                                  style: const TextStyle(
+                                    color: _P.deepNavy,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'About this spot',
-                    style: TextStyle(
-                      color: _P.deepNavy,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    place.description,
-                    style: const TextStyle(
-                      color: _P.inkSoft,
-                      fontSize: 14,
-                      height: 1.5,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 24),
                   // ── Photo Gallery ──
                   if (place.galleryUrls.isNotEmpty) ...[
                     const Text(
@@ -797,61 +872,73 @@ class _HomePageState extends State<HomePage> {
                     ),
                     const SizedBox(height: 14),
                   ],
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _P.iceBlue,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.storefront_rounded,
-                          color: _P.blue,
-                          size: 20,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            'Owner: ${place.owner}',
-                            style: const TextStyle(
-                              color: _P.deepNavy,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 20),
                   // Price + Book row
                   Row(
                     children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Price',
-                            style: TextStyle(
-                              color: _P.inkSoft,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
+                      GestureDetector(
+                        onTap: () {
+                          showDialog(
+                            context: context,
+                            builder: (context) => AlertDialog(
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                              title: const Text('Estimated Expenses', style: TextStyle(color: _P.deepNavy, fontWeight: FontWeight.bold)),
+                              content: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [const Text('Entrance Fee'), Text(place.price.replaceAll(' entrance', ''), style: const TextStyle(fontWeight: FontWeight.bold))]),
+                                  const SizedBox(height: 12),
+                                  const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Cottage (Day tour)'), Text('₱500 - ₱1,500', style: TextStyle(fontWeight: FontWeight.bold))]),
+                                  const SizedBox(height: 12),
+                                  const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Table / Chairs'), Text('₱150 - ₱300', style: TextStyle(fontWeight: FontWeight.bold))]),
+                                  const SizedBox(height: 12),
+                                  const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Environmental Fee'), Text('₱50', style: TextStyle(fontWeight: FontWeight.bold))]),
+                                ],
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(context),
+                                  child: const Text('Close', style: TextStyle(color: _P.blue, fontWeight: FontWeight.bold)),
+                                ),
+                              ],
                             ),
+                          );
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: _P.iceBlue.withValues(alpha: 0.5),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: _P.blue.withValues(alpha: 0.3)),
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            place.price,
-                            style: const TextStyle(
-                              color: _P.deepNavy,
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Row(
+                                children: [
+                                  Icon(Icons.receipt_long_rounded, size: 14, color: _P.blue),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    'View Expenses',
+                                    style: TextStyle(
+                                      color: _P.blue,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                place.price,
+                                style: const TextStyle(
+                                  color: _P.deepNavy,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                       const Spacer(),
                       GestureDetector(
@@ -2917,6 +3004,7 @@ class _HomePageState extends State<HomePage> {
                     const SizedBox(height: 8),
                     TextField(
                       controller: textController,
+                      style: const TextStyle(color: Colors.black),
                       maxLines: 3,
                       decoration: InputDecoration(
                         hintText: 'Share your experience...',
