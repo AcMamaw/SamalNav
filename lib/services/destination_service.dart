@@ -35,7 +35,7 @@ class DestinationService {
     try {
       final data = await _client
           .from('destinations')
-          .select()
+          .select('*, destination_gallery(image_url, caption)')
           .order('name');
 
       debugPrint('DestinationService: Supabase returned ${(data as List).length} raw rows');
@@ -207,7 +207,7 @@ out center;
       status: 'active', isVerified: true,
       description: 'A long stretch of fine white sand with calm, shallow waters perfect for families.',
       entranceFee: 100, averageStayMinutes: 90,
-      imageUrl: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=500&q=80',
+      imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/9/91/Kaputian_Beach_001.jpg',
     ),
     const DestinationRecord(
       id: 'fb-002', name: 'Isla Reta Beach', location: 'Talikud Island, Samal',
@@ -215,7 +215,7 @@ out center;
       status: 'active', isVerified: true,
       description: 'Crystal-clear waters and powdery white sand surrounded by lush coconut trees.',
       entranceFee: 150, averageStayMinutes: 120,
-      imageUrl: 'https://images.unsplash.com/photo-1544735716-392fe2489ffa?auto=format&fit=crop&w=500&q=80',
+      imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/8/8d/Samal_Island.JPG',
     ),
     const DestinationRecord(
       id: 'fb-003', name: 'Canibad Beach', location: 'Babak District, Samal',
@@ -223,7 +223,7 @@ out center;
       status: 'active', isVerified: true,
       description: 'Hidden cove with turquoise water, great for cliff diving and snorkeling.',
       entranceFee: 80, averageStayMinutes: 90,
-      imageUrl: 'https://images.unsplash.com/photo-1439066615861-d1af74d74000?auto=format&fit=crop&w=500&q=80',
+      imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/f/fe/Travel_to_Samal_Island_Philippines.jpg',
     ),
     const DestinationRecord(
       id: 'fb-004', name: 'Paradise Island', location: 'Peñaplata, Samal',
@@ -231,7 +231,7 @@ out center;
       status: 'active', isVerified: true,
       description: 'Resort island with water sports, swimming pools, and beachfront cottages.',
       entranceFee: 250, averageStayMinutes: 120,
-      imageUrl: 'https://images.unsplash.com/photo-1506929562872-bb421503ef21?auto=format&fit=crop&w=500&q=80',
+      imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/5/52/Paradise_Island_Beach.jpg',
     ),
     const DestinationRecord(
       id: 'fb-005', name: 'Vanishing Island', location: 'Babak District, Samal',
@@ -239,7 +239,7 @@ out center;
       status: 'active', isVerified: true,
       description: 'A sandbar that appears only during low tide — a truly magical experience.',
       entranceFee: 300, averageStayMinutes: 120,
-      imageUrl: 'https://images.unsplash.com/photo-1473116763269-255448993f66?auto=format&fit=crop&w=500&q=80',
+      imageUrl: 'https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjMjE1W_4BUks0wWQTiH3rdutZk_Kir-NJBwtcDZs5zaVW54KlsP7szQrHOcV1A9mXP8goWdHor7Txe19bmpZj7UwIUMjznw05LHJjoYcupY8Ni5n2ZrpzuQrIfaLiRIcecWOcuDZfZEtU/s1600/vanishing2.jpg',
     ),
     const DestinationRecord(
       id: 'fb-006', name: 'Babu Santa Beach', location: 'Babak District, Samal',
@@ -247,7 +247,7 @@ out center;
       status: 'active', isVerified: true,
       description: 'A quiet stretch of sand with calm waves, perfect for a peaceful day trip.',
       entranceFee: 50, averageStayMinutes: 90,
-      imageUrl: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=500&q=80',
+      imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/2/2e/Samal_beach_1.jpg',
     ),
     // ── Resorts ────────────────────────────────────────────────────
     const DestinationRecord(
@@ -256,7 +256,7 @@ out center;
       status: 'active', isVerified: true,
       description: 'A long-running pearl farm turned resort, with cabanas built out over clear water.',
       entranceFee: 250, averageStayMinutes: 180,
-      imageUrl: 'https://images.unsplash.com/photo-1544735716-392fe2489ffa?auto=format&fit=crop&w=500&q=80',
+      imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/f/f6/Pearl_Farm_at_Samal_Island%2C_Davao.jpg',
     ),
     const DestinationRecord(
       id: 'fb-011', name: 'Maxima Aquafun', location: 'Peñaplata, Samal',
@@ -320,7 +320,7 @@ out center;
       status: 'active', isVerified: true,
       description: 'A seaside retreat with spacious rooms, a pool, and kayak rentals.',
       entranceFee: 150, averageStayMinutes: 120,
-      imageUrl: 'https://images.unsplash.com/photo-1544735716-392fe2489ffa?auto=format&fit=crop&w=500&q=80',
+      imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/8/82/Punta_Del_Sol_Beach_Resort_Cottage_-_panoramio.jpg',
     ),
     const DestinationRecord(
       id: 'fb-019', name: 'Costa Marina Beach Resort', location: 'Babak, Samal',
@@ -361,7 +361,7 @@ out center;
       status: 'active', isVerified: true,
       description: 'A set of cascading freshwater pools a short walk from the road, popular for a midday dip.',
       entranceFee: 50, averageStayMinutes: 90,
-      imageUrl: 'https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?auto=format&fit=crop&w=500&q=80',
+      imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/a/a2/Hagimit_Falls_001.jpg',
     ),
     const DestinationRecord(
       id: 'fb-031', name: 'Tagbaobo Falls', location: 'Tagbaobo, Samal',
@@ -378,7 +378,7 @@ out center;
       status: 'active', isVerified: true,
       description: 'A modest peak with a clear view back over the channel toward Davao City.',
       entranceFee: 0, averageStayMinutes: 150,
-      imageUrl: 'https://images.unsplash.com/photo-1454496522488-7a8e488e8606?auto=format&fit=crop&w=500&q=80',
+      imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/b/b9/Puting_Bato.jpg',
     ),
     // ── Islands ────────────────────────────────────────────────────
     const DestinationRecord(
@@ -387,7 +387,7 @@ out center;
       status: 'active', isVerified: true,
       description: 'A quieter island off Kaputian with thinner crowds and good snorkeling reefs.',
       entranceFee: 200, averageStayMinutes: 180,
-      imageUrl: 'https://images.unsplash.com/photo-1505118380757-91f5f5632de0?auto=format&fit=crop&w=500&q=80',
+      imageUrl: 'https://ik.imagekit.io/tvlk/xpe-asset/AyJ40ZAo1DOyPyKLZ9c3RGQHTP2oT4ZXW+QmPVVkFQiXFSv42UaHGzSmaSzQ8DO5QIbWPZuF+VkYVRk6gh-Vg4ECbfuQRQ4pHjWJ5Rmbtkk=/2000297407829/Talicud-Island-Hopping---1-Day-Tour-c36915d0-9bbf-4f74-8810-a97e53ed0b93.jpeg?tr=q-60,c-at_max,w-740,h-500&_src=imagekit',
     ),
     const DestinationRecord(
       id: 'fb-051', name: 'Coral Garden', location: 'Talikud Island, Samal',
@@ -412,7 +412,7 @@ out center;
       status: 'active', isVerified: true,
       description: 'Home to one of the largest colonies of fruit bats in the world, viewable up close.',
       entranceFee: 100, averageStayMinutes: 60,
-      imageUrl: 'https://images.unsplash.com/photo-1507163546605-a84d8ff1a3bb?auto=format&fit=crop&w=500&q=80',
+      imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/1/1c/Monfort_Bat_Cave_Number_One_001.jpg',
     ),
     const DestinationRecord(
       id: 'fb-061', name: 'Ligid Island Cave', location: 'Peñaplata, Samal',

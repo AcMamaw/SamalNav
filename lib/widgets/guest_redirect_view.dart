@@ -89,11 +89,11 @@ class _GuestRedirectViewState extends State<GuestRedirectView>
                         alignment: Alignment.center,
                         children: [
                           Container(
-                            width: 92,
-                            height: 92,
+                            width: 96,
+                            height: 96,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: AppPalette.iceBlue.withValues(alpha: 0.5),
+                              color: const Color(0xFFE9F0FE),
                             ),
                           ),
                           Container(
@@ -101,24 +101,24 @@ class _GuestRedirectViewState extends State<GuestRedirectView>
                             height: 68,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              gradient: LinearGradient(
+                              gradient: const LinearGradient(
                                 colors: [
-                                  AppPalette.blue,
-                                  AppPalette.blue.withValues(alpha: 0.75),
+                                  Color(0xFF3872F6),
+                                  Color(0xFF2563EB),
                                 ],
                                 begin: Alignment.topLeft,
                                 end: Alignment.bottomRight,
                               ),
                               boxShadow: [
                                 BoxShadow(
-                                  color: AppPalette.blue.withValues(alpha: 0.35),
+                                  color: const Color(0xFF2563EB).withValues(alpha: 0.35),
                                   blurRadius: 18,
                                   offset: const Offset(0, 8),
                                 ),
                               ],
                             ),
                             child: const Icon(
-                              Icons.lock_person_rounded,
+                              Icons.lock_rounded,
                               color: Colors.white,
                               size: 32,
                             ),
@@ -151,32 +151,32 @@ class _GuestRedirectViewState extends State<GuestRedirectView>
                     ),
                     const SizedBox(height: 30),
 
-                    // Sign In / Register button
+                    // Sign In button (navigates to /login)
                     SizedBox(
                       width: double.infinity,
                       child: ElevatedButton(
                         onPressed: () {
-                          Navigator.pushNamed(context, '/register');
+                          Navigator.pushNamed(context, '/login');
                         },
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppPalette.blue,
                           foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 17),
+                          padding: const EdgeInsets.symmetric(vertical: 16),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(50),
                           ),
-                          elevation: 6,
-                          shadowColor: AppPalette.blue.withValues(alpha: 0.4),
+                          elevation: 4,
+                          shadowColor: AppPalette.blue.withValues(alpha: 0.35),
                         ),
                         child: const Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             Text(
-                              'Sign In / Register',
+                              'Sign In',
                               style: TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.bold,
-                                letterSpacing: 0.2,
+                                letterSpacing: 0.3,
                               ),
                             ),
                             SizedBox(width: 8),
@@ -185,15 +185,49 @@ class _GuestRedirectViewState extends State<GuestRedirectView>
                         ),
                       ),
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 12),
 
-                    // Reassurance microcopy
-                    Text(
-                      '',
-                      style: TextStyle(
-                        color: AppPalette.inkSoft.withValues(alpha: 0.7),
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
+                    // Go back to Home button (styled as a pill button)
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton(
+                        onPressed: () {
+                          Navigator.of(context).pushReplacementNamed(
+                            '/home',
+                            arguments: {'isTabSwitch': true},
+                          );
+                        },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppPalette.deepNavy,
+                          backgroundColor: const Color(0xFFF7F9FC),
+                          side: const BorderSide(
+                            color: Color(0xFFDCE6F6),
+                            width: 1.2,
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(50),
+                          ),
+                        ),
+                        child: const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.arrow_back_rounded,
+                              size: 18,
+                              color: AppPalette.inkSoft,
+                            ),
+                            SizedBox(width: 8),
+                            Text(
+                              'Go back to Home',
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppPalette.deepNavy,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ],

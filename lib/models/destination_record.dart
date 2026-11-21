@@ -16,7 +16,8 @@ class DestinationRecord {
   final String? imageUrl;
   final List<String> imageUrls;
   final String? ownerName;
-  final Map<String, String>? operatingHours; // {"open":"08:00","close":"17:00"}
+  final Map<String, String>? operatingHours;
+  final List<String> _explicitGalleryUrls;
 
   const DestinationRecord({
     required this.id,
@@ -33,9 +34,10 @@ class DestinationRecord {
     this.averageStayMinutes = 60,
     this.imageUrl,
     this.imageUrls = const [],
+    List<String>? explicitGalleryUrls,
     this.ownerName,
     this.operatingHours,
-  });
+  }) : _explicitGalleryUrls = explicitGalleryUrls ?? const [];
 
   bool get isActive => status == 'active';
   bool get isMaintenance => status == 'maintenance';
@@ -53,12 +55,16 @@ class DestinationRecord {
   String get primaryImageUrl {
     if (imageUrl != null && imageUrl!.isNotEmpty) return imageUrl!;
     if (imageUrls.isNotEmpty) return imageUrls.first;
+    // Check specific photo by destination name first
+    final specific = _fallbackImageForName(name);
+    if (specific != null && specific.isNotEmpty) return specific;
     // Fallback placeholder by category
     return _fallbackImageForCategory(category);
   }
 
-  /// Gallery URLs (excluding the primary if already included)
+  /// Gallery URLs
   List<String> get galleryUrls {
+    if (_explicitGalleryUrls.isNotEmpty) return _explicitGalleryUrls;
     if (imageUrls.length <= 1) return [];
     return imageUrls.sublist(1);
   }
@@ -95,9 +101,20 @@ class DestinationRecord {
 
     // Parse image_urls from Postgres TEXT[] or JSON array
     List<String> parsedImageUrls = [];
-    final rawUrls = json['image_urls'];
+    final rawUrls = json['image_urls'] ?? json['gallery_urls'];
     if (rawUrls is List) {
       parsedImageUrls = rawUrls.map((e) => e.toString()).toList();
+    }
+
+    // Parse destination_gallery join
+    List<String> explicitGallery = [];
+    final galleryData = json['destination_gallery'];
+    if (galleryData is List) {
+      explicitGallery = galleryData
+          .map((e) => e['image_url']?.toString())
+          .where((e) => e != null)
+          .cast<String>()
+          .toList();
     }
 
     // Parse operating_hours from JSONB
@@ -135,9 +152,56 @@ class DestinationRecord {
       averageStayMinutes: parseInt(json['average_stay_minutes'], 60),
       imageUrl: json['image_url'] as String?,
       imageUrls: parsedImageUrls,
+      explicitGalleryUrls: explicitGallery,
       ownerName: json['owner_name'] as String?,
       operatingHours: parsedHours,
     );
+  }
+
+  static String? _fallbackImageForName(String destinationName) {
+    final lower = destinationName.toLowerCase();
+    if (lower.contains('kaputian beach')) {
+      return 'https://upload.wikimedia.org/wikipedia/commons/9/91/Kaputian_Beach_001.jpg';
+    } else if (lower.contains('isla reta')) {
+      return 'https://upload.wikimedia.org/wikipedia/commons/8/8d/Samal_Island.JPG';
+    } else if (lower.contains('canibad')) {
+      return 'https://upload.wikimedia.org/wikipedia/commons/f/fe/Travel_to_Samal_Island_Philippines.jpg';
+    } else if (lower.contains('paradise island')) {
+      return 'https://upload.wikimedia.org/wikipedia/commons/5/52/Paradise_Island_Beach.jpg';
+    } else if (lower.contains('babu santa')) {
+      return 'https://upload.wikimedia.org/wikipedia/commons/2/2e/Samal_beach_1.jpg';
+    } else if (lower.contains('pearl farm')) {
+      return 'https://upload.wikimedia.org/wikipedia/commons/f/f6/Pearl_Farm_at_Samal_Island%2C_Davao.jpg';
+    } else if (lower.contains('secdea')) {
+      return 'https://dynamic-media-cdn.tripadvisor.com/media/photo-o/11/84/7b/82/secdea-beach-resort.jpg?h=500&s=1&w=900';
+    } else if (lower.contains('cavanico')) {
+      return 'https://dynamic-media-cdn.tripadvisor.com/media/photo-o/0e/96/eb/af/cavanico-il-ma-re-beach.jpg?h=500&s=1&w=900';
+    } else if (lower.contains('hagimit')) {
+      return 'https://upload.wikimedia.org/wikipedia/commons/a/a2/Hagimit_Falls_001.jpg';
+    } else if (lower.contains('tagbaobo')) {
+      return 'https://jedblinque15.wordpress.com/wp-content/uploads/2015/09/img_3743.jpg';
+    } else if (lower.contains('puting bato')) {
+      return 'https://upload.wikimedia.org/wikipedia/commons/b/b9/Puting_Bato.jpg';
+    } else if (lower.contains('monfort')) {
+      return 'https://upload.wikimedia.org/wikipedia/commons/1/1c/Monfort_Bat_Cave_Number_One_001.jpg';
+    } else if (lower.contains('punta del sol')) {
+      return 'https://upload.wikimedia.org/wikipedia/commons/8/82/Punta_Del_Sol_Beach_Resort_Cottage_-_panoramio.jpg';
+    } else if (lower.contains('leticia')) {
+      return 'https://davaoportal.com/wp-content/uploads/2013/11/Leticia-by-the-sea-318x500.jpg';
+    } else if (lower.contains('hof gorei')) {
+      return 'https://samalguide.com/wp-content/uploads/2021/03/Hof-Gorei4-1.jpeg';
+    } else if (lower.contains('camp holiday')) {
+      return 'https://davaoportal.com/wp-content/uploads/2021/03/759803-500x399.jpg';
+    } else if (lower.contains('kaputian seafront')) {
+      return 'https://mediaim.expedia.com/destination/2/90b1faadea60f2b839868eef5922910a.jpg';
+    } else if (lower.contains('coral garden')) {
+      return 'https://images.unsplash.com/photo-1546026423-cc4642628d2b?auto=format&fit=crop&w=600&q=80';
+    } else if (lower.contains('talikud') || lower.contains('talicud')) {
+      return 'https://ik.imagekit.io/tvlk/xpe-asset/AyJ40ZAo1DOyPyKLZ9c3RGQHTP2oT4ZXW+QmPVVkFQiXFSv42UaHGzSmaSzQ8DO5QIbWPZuF+VkYVRk6gh-Vg4ECbfuQRQ4pHjWJ5Rmbtkk=/2000297407829/Talicud-Island-Hopping---1-Day-Tour-c36915d0-9bbf-4f74-8810-a97e53ed0b93.jpeg?tr=q-60,c-at_max,w-740,h-500&_src=imagekit';
+    } else if (lower.contains('vanishing island')) {
+      return 'https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjMjE1W_4BUks0wWQTiH3rdutZk_Kir-NJBwtcDZs5zaVW54KlsP7szQrHOcV1A9mXP8goWdHor7Txe19bmpZj7UwIUMjznw05LHJjoYcupY8Ni5n2ZrpzuQrIfaLiRIcecWOcuDZfZEtU/s1600/vanishing2.jpg';
+    }
+    return null;
   }
 
   static String _fallbackImageForCategory(String category) {

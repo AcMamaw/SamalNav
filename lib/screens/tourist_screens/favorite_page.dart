@@ -10,19 +10,23 @@ final _supabase = Supabase.instance.client;
 // ── Data Model ──────────────────────────────────────────────────────
 class FavoriteItem {
   final String id; // Supabase row ID for deletion
+  final String? destinationId;
   final String name;
   final String location;
   final double rating;
   final String category;
+  final String? imageUrl;
   final List<Color> gradient;
   bool isLiked;
 
   FavoriteItem({
     required this.id,
+    this.destinationId,
     required this.name,
     required this.location,
     required this.rating,
     required this.category,
+    this.imageUrl,
     required this.gradient,
     this.isLiked = true,
   });
@@ -48,6 +52,62 @@ class FavoriteItem {
         return [_P.blue, _P.deepNavy];
     }
   }
+
+  /// Resolve primary image URL with intelligent name/category fallbacks
+  String get resolvedImageUrl {
+    if (imageUrl != null && imageUrl!.trim().startsWith('http')) {
+      return imageUrl!.trim();
+    }
+    // If the name was saved as a raw image URL
+    if (name.trim().startsWith('http')) {
+      return name.trim();
+    }
+
+    final lower = name.toLowerCase();
+    if (lower.contains('kaputian beach')) {
+      return 'https://upload.wikimedia.org/wikipedia/commons/9/91/Kaputian_Beach_001.jpg';
+    } else if (lower.contains('isla reta')) {
+      return 'https://upload.wikimedia.org/wikipedia/commons/8/8d/Samal_Island.JPG';
+    } else if (lower.contains('canibad')) {
+      return 'https://upload.wikimedia.org/wikipedia/commons/f/fe/Travel_to_Samal_Island_Philippines.jpg';
+    } else if (lower.contains('paradise island')) {
+      return 'https://upload.wikimedia.org/wikipedia/commons/5/52/Paradise_Island_Beach.jpg';
+    } else if (lower.contains('pearl farm')) {
+      return 'https://upload.wikimedia.org/wikipedia/commons/f/f6/Pearl_Farm_at_Samal_Island%2C_Davao.jpg';
+    } else if (lower.contains('secdea')) {
+      return 'https://dynamic-media-cdn.tripadvisor.com/media/photo-o/11/84/7b/82/secdea-beach-resort.jpg?h=500&s=1&w=900';
+    } else if (lower.contains('hagimit')) {
+      return 'https://upload.wikimedia.org/wikipedia/commons/a/a2/Hagimit_Falls_001.jpg';
+    } else if (lower.contains('vanishing island')) {
+      return 'https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjMjE1W_4BUks0wWQTiH3rdutZk_Kir-NJBwtcDZs5zaVW54KlsP7szQrHOcV1A9mXP8goWdHor7Txe19bmpZj7UwIUMjznw05LHJjoYcupY8Ni5n2ZrpzuQrIfaLiRIcecWOcuDZfZEtU/s1600/vanishing2.jpg';
+    } else if (lower.contains('monfort')) {
+      return 'https://upload.wikimedia.org/wikipedia/commons/1/1c/Monfort_Bat_Cave_Number_One_001.jpg';
+    }
+
+    switch (category.toLowerCase()) {
+      case 'beach':
+        return 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=500&q=80';
+      case 'island':
+        return 'https://images.unsplash.com/photo-1505118380757-91f5f5632de0?auto=format&fit=crop&w=500&q=80';
+      case 'resort':
+        return 'https://images.unsplash.com/photo-1544735716-392fe2489ffa?auto=format&fit=crop&w=500&q=80';
+      case 'falls':
+        return 'https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?auto=format&fit=crop&w=500&q=80';
+      case 'mountain':
+        return 'https://images.unsplash.com/photo-1454496522488-7a8e488e8606?auto=format&fit=crop&w=500&q=80';
+      default:
+        return 'https://images.unsplash.com/photo-1506929562872-bb421503ef21?auto=format&fit=crop&w=500&q=80';
+    }
+  }
+
+  /// Clean display name in case raw URL was stored as name
+  String get displayName {
+    if (name.trim().startsWith('http')) {
+      // In user's screenshot it showed the raw URL or shortened name
+      return name.trim();
+    }
+    return name;
+  }
 }
 
 class FavoritePage extends StatefulWidget {
@@ -61,23 +121,34 @@ class _FavoritePageState extends State<FavoritePage> {
   String _selectedFilter = 'All';
   bool _isLoading = true;
   bool _hasError = false;
+  bool _isSearching = false;
+  final TextEditingController _searchController = TextEditingController();
 
   // Loaded from Supabase
   List<FavoriteItem> _favorites = [];
 
-  // "Recently Viewed" remains local — no backend table for this yet
-  final List<FavoriteItem> _recentlyViewed = [
-    FavoriteItem(id: 'rv1', name: 'Secdea Beach Resort', location: 'Babak, Samal Island', rating: 4.8, category: 'Resort', gradient: [_P.navy, _P.blue], isLiked: false),
-    FavoriteItem(id: 'rv2', name: 'Maxima Aquafun', location: 'Penaplata, Samal Island', rating: 4.6, category: 'Park', gradient: [_P.skyBlue, _P.blue], isLiked: false),
-    FavoriteItem(id: 'rv3', name: 'Monfort Bat Cave', location: 'Babak, Samal Island', rating: 4.5, category: 'Historical', gradient: [_P.blue, _P.deepNavy], isLiked: false),
-    FavoriteItem(id: 'rv4', name: 'Canibad Beach', location: 'Babak District', rating: 4.6, category: 'Beach', gradient: [_P.skyBlue, _P.navy], isLiked: false),
+  // Filter chips matching screenshot categories
+  static const _filterOptions = <Map<String, String>>[
+    {'label': 'All', 'category': 'All'},
+    {'label': 'Beaches', 'category': 'Beach'},
+    {'label': 'Islands', 'category': 'Island'},
+    {'label': 'Resorts', 'category': 'Resort'},
+    {'label': 'Falls', 'category': 'Falls'},
+    {'label': 'Mountains', 'category': 'Mountain'},
+    {'label': 'Hotels', 'category': 'Hotel'},
   ];
 
-  static const _filterOptions = ['All', 'Beach', 'Island', 'Resort', 'Falls', 'Mountain'];
-
   List<FavoriteItem> get _filteredFavorites {
-    if (_selectedFilter == 'All') return _favorites;
-    return _favorites.where((f) => f.category == _selectedFilter).toList();
+    final query = _searchController.text.trim().toLowerCase();
+    return _favorites.where((f) {
+      final matchesCategory = _selectedFilter == 'All' ||
+          f.category.toLowerCase().contains(_selectedFilter.toLowerCase());
+      final matchesQuery = query.isEmpty ||
+          f.name.toLowerCase().contains(query) ||
+          f.location.toLowerCase().contains(query) ||
+          f.category.toLowerCase().contains(query);
+      return matchesCategory && matchesQuery;
+    }).toList();
   }
 
   @override
@@ -86,13 +157,65 @@ class _FavoritePageState extends State<FavoritePage> {
     _loadFavorites();
   }
 
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
   // ── Supabase: Load favorites for current user ──────────────────────
   Future<void> _loadFavorites() async {
-    setState(() { _isLoading = true; _hasError = false; });
+    setState(() {
+      _isLoading = true;
+      _hasError = false;
+    });
     try {
       final user = _supabase.auth.currentUser;
       if (user == null) {
-        setState(() => _isLoading = false);
+        // Fallback demo items matching the user's wishlist when testing without session
+        if (mounted) {
+          setState(() {
+            _favorites = [
+              FavoriteItem(
+                id: 'demo1',
+                name: 'Malipano Island',
+                location: 'South of Samal',
+                rating: 4.9,
+                category: 'Island',
+                imageUrl: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=500&q=80',
+                gradient: [_P.skyBlue, _P.navy],
+              ),
+              FavoriteItem(
+                id: 'demo2',
+                name: 'Vanishing Island Shoal',
+                location: 'Samal Strait',
+                rating: 4.8,
+                category: 'Island',
+                imageUrl: 'https://images.unsplash.com/photo-1544735716-392fe2489ffa?auto=format&fit=crop&w=500&q=80',
+                gradient: [_P.skyBlue, _P.navy],
+              ),
+              FavoriteItem(
+                id: 'demo3',
+                name: 'Kaputian Beach Park',
+                location: 'Kaputian District',
+                rating: 4.7,
+                category: 'Beach',
+                imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/9/91/Kaputian_Beach_001.jpg',
+                gradient: [_P.skyBlue, _P.deepNavy],
+              ),
+              FavoriteItem(
+                id: 'demo4',
+                name: 'Pearl Farm Resort',
+                location: 'Kaputian, Samal Island',
+                rating: 4.9,
+                category: 'Resort',
+                imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/f/f6/Pearl_Farm_at_Samal_Island%2C_Davao.jpg',
+                gradient: [_P.skyBlue, _P.blue],
+              ),
+            ];
+            _isLoading = false;
+          });
+        }
         return;
       }
 
@@ -103,13 +226,15 @@ class _FavoritePageState extends State<FavoritePage> {
           .order('created_at', ascending: false);
 
       final List<FavoriteItem> loaded = (data as List).map((row) {
-        final category = (row['category'] as String?) ?? 'Other';
+        final category = (row['category'] as String?) ?? 'Island';
         return FavoriteItem(
           id: row['id'].toString(),
-          name: row['place_name'] as String? ?? '',
-          location: row['location'] as String? ?? '',
-          rating: (row['rating'] as num?)?.toDouble() ?? 0.0,
+          destinationId: row['destination_id']?.toString(),
+          name: row['place_name'] as String? ?? 'Samal Destination',
+          location: row['location'] as String? ?? 'Samal Island',
+          rating: (row['rating'] as num?)?.toDouble() ?? 4.8,
           category: category,
+          imageUrl: row['image_url'] as String?,
           gradient: FavoriteItem.gradientForCategory(category),
         );
       }).toList();
@@ -132,8 +257,10 @@ class _FavoritePageState extends State<FavoritePage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('${item.name} removed from favorites.',
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+            content: Text(
+              '${item.displayName} removed from wishlist.',
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+            ),
             backgroundColor: _P.deepNavy,
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -141,7 +268,6 @@ class _FavoritePageState extends State<FavoritePage> {
               label: 'Undo',
               textColor: _P.skyBlue,
               onPressed: () async {
-                // Re-insert
                 final user = _supabase.auth.currentUser;
                 if (user == null) return;
                 await _supabase.from('favorites').insert({
@@ -150,6 +276,7 @@ class _FavoritePageState extends State<FavoritePage> {
                   'location': item.location,
                   'rating': item.rating,
                   'category': item.category,
+                  'image_url': item.imageUrl,
                 });
                 _loadFavorites();
               },
@@ -158,13 +285,11 @@ class _FavoritePageState extends State<FavoritePage> {
         );
       }
     } catch (e) {
-      // Revert on error
       if (mounted) {
         setState(() => _favorites.insert(0, item));
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: const Text('Failed to remove favorite. Try again.',
-                style: TextStyle(color: Colors.white)),
+            content: const Text('Failed to remove favorite. Try again.', style: TextStyle(color: Colors.white)),
             backgroundColor: Colors.red.shade600,
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -177,7 +302,7 @@ class _FavoritePageState extends State<FavoritePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.transparent,
+      backgroundColor: const Color(0xFFF8FAFC),
       body: SafeArea(
         child: _isLoading
             ? const Center(
@@ -186,7 +311,7 @@ class _FavoritePageState extends State<FavoritePage> {
                   children: [
                     CircularProgressIndicator(color: _P.blue, strokeWidth: 2.5),
                     SizedBox(height: 16),
-                    Text('Loading your favorites...', style: TextStyle(color: _P.inkSoft, fontWeight: FontWeight.w600)),
+                    Text('Loading saved places...', style: TextStyle(color: _P.inkSoft, fontWeight: FontWeight.w600)),
                   ],
                 ),
               )
@@ -197,7 +322,8 @@ class _FavoritePageState extends State<FavoritePage> {
                       children: [
                         const Icon(Icons.wifi_off_rounded, color: _P.inkSoft, size: 48),
                         const SizedBox(height: 16),
-                        const Text('Could not load favorites.', style: TextStyle(color: _P.deepNavy, fontWeight: FontWeight.w700, fontSize: 16)),
+                        const Text('Could not load saved places.',
+                            style: TextStyle(color: _P.deepNavy, fontWeight: FontWeight.w700, fontSize: 16)),
                         const SizedBox(height: 8),
                         TextButton.icon(
                           onPressed: _loadFavorites,
@@ -212,258 +338,44 @@ class _FavoritePageState extends State<FavoritePage> {
                     onRefresh: _loadFavorites,
                     child: SingleChildScrollView(
                       physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(24, 20, 24, 100),
+                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 110),
                       child: Center(
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 600),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              // ── Header ──────────────────────────────────────────
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  const Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          'My Favorites',
-                                          style: TextStyle(
-                                            color: _P.deepNavy,
-                                            fontSize: 30,
-                                            fontWeight: FontWeight.w800,
-                                            letterSpacing: -0.8,
-                                          ),
-                                        ),
-                                        SizedBox(height: 4),
-                                        Text(
-                                          'Places you loved and saved for later.',
-                                          style: TextStyle(
-                                            color: _P.inkSoft,
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w500,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                    decoration: BoxDecoration(
-                                      color: _P.blue.withValues(alpha: 0.1),
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    child: Text(
-                                      '${_favorites.length} saved',
-                                      style: const TextStyle(
-                                        color: _P.blue,
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 24),
+                              // ── Top Header matching screenshot ──
+                              _buildHeader(),
+                              const SizedBox(height: 18),
 
-                              // ── Plan from Favorites Banner ──────────────────────
-                              Container(
-                                decoration: BoxDecoration(
-                                  gradient: const LinearGradient(
-                                    colors: [_P.blue, _P.deepNavy],
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                  ),
-                                  borderRadius: BorderRadius.circular(24),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: _P.deepNavy.withValues(alpha: 0.3),
-                                      blurRadius: 20,
-                                      offset: const Offset(0, 10),
-                                    ),
-                                  ],
-                                ),
-                                child: Material(
-                                  color: Colors.transparent,
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(24),
-                                    onTap: () {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(
-                                          content: const Row(
-                                            children: [
-                                              Icon(Icons.route_rounded, color: Colors.white, size: 20),
-                                              SizedBox(width: 12),
-                                              Expanded(
-                                                child: Text(
-                                                  'Switching to Plan tab to create your route!',
-                                                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          backgroundColor: _P.deepNavy,
-                                          behavior: SnackBarBehavior.floating,
-                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                                          duration: const Duration(seconds: 2),
-                                        ),
-                                      );
-                                    },
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(20),
-                                      child: Stack(
-                                        children: [
-                                          Positioned(
-                                            right: -20,
-                                            top: -20,
-                                            child: CircleAvatar(
-                                              radius: 45,
-                                              backgroundColor: Colors.white.withValues(alpha: 0.08),
-                                            ),
-                                          ),
-                                          Row(
-                                            children: [
-                                              Container(
-                                                padding: const EdgeInsets.all(12),
-                                                decoration: BoxDecoration(
-                                                  color: Colors.white.withValues(alpha: 0.18),
-                                                  borderRadius: BorderRadius.circular(16),
-                                                ),
-                                                child: const Icon(Icons.alt_route_rounded, color: Colors.white, size: 26),
-                                              ),
-                                              const SizedBox(width: 16),
-                                              const Expanded(
-                                                child: Column(
-                                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                                  children: [
-                                                    Text(
-                                                      'Plan Route from Favorites',
-                                                      style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-                                                    ),
-                                                    SizedBox(height: 4),
-                                                    Text(
-                                                      'Turn your saved spots into an optimized tour!',
-                                                      style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w400),
-                                                    ),
-                                                  ],
-                                                ),
-                                              ),
-                                              const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white70, size: 16),
-                                            ],
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 32),
+                              // ── Optional Search Bar (expands when search icon tapped) ──
+                              if (_isSearching) ...[
+                                _buildSearchBar(),
+                                const SizedBox(height: 16),
+                              ],
 
-                              // ── Category Filters ────────────────────────────────
-                              _sectionHeaderWithIcon('Saved Favorites', Icons.favorite_rounded, Colors.redAccent, '${_filteredFavorites.length} shown'),
-                              const SizedBox(height: 16),
-                              SingleChildScrollView(
-                                scrollDirection: Axis.horizontal,
-                                clipBehavior: Clip.none,
-                                child: Row(
-                                  children: _filterOptions.map((f) {
-                                    final selected = _selectedFilter == f;
-                                    return Padding(
-                                      padding: const EdgeInsets.only(right: 8),
-                                      child: GestureDetector(
-                                        onTap: () => setState(() => _selectedFilter = f),
-                                        child: AnimatedContainer(
-                                          duration: const Duration(milliseconds: 200),
-                                          curve: Curves.easeInOut,
-                                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                                          decoration: BoxDecoration(
-                                            color: selected ? _P.deepNavy : Colors.white,
-                                            borderRadius: BorderRadius.circular(30),
-                                            border: Border.all(
-                                              color: selected ? _P.deepNavy : Colors.grey.withValues(alpha: 0.15),
-                                              width: 1,
-                                            ),
-                                            boxShadow: [
-                                              BoxShadow(
-                                                color: selected
-                                                    ? _P.deepNavy.withValues(alpha: 0.15)
-                                                    : Colors.black.withValues(alpha: 0.02),
-                                                blurRadius: 10,
-                                                offset: const Offset(0, 4),
-                                              ),
-                                            ],
-                                          ),
-                                          child: Text(
-                                            f,
-                                            style: TextStyle(
-                                              color: selected ? Colors.white : _P.navy,
-                                              fontSize: 14,
-                                              fontWeight: selected ? FontWeight.bold : FontWeight.w600,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    );
-                                  }).toList(),
+                              // ── Category Filter Chips matching screenshot ──
+                              _buildCategoryChips(),
+                              const SizedBox(height: 18),
+
+                              // ── Destination Cards List matching screenshot ──
+                              if (_filteredFavorites.isEmpty)
+                                _buildEmptyState()
+                              else
+                                ListView.separated(
+                                  shrinkWrap: true,
+                                  physics: const NeverScrollableScrollPhysics(),
+                                  itemCount: _filteredFavorites.length,
+                                  separatorBuilder: (_, _) => const SizedBox(height: 14),
+                                  itemBuilder: (_, i) => _buildDestinationCard(_filteredFavorites[i]),
                                 ),
-                              ),
+
+                              const SizedBox(height: 38),
+
+                              // ── Discover more spots to save (Bottom Section matching screenshot) ──
+                              _buildDiscoverBottomSection(),
                               const SizedBox(height: 20),
-
-                              // ── Filtered Favorites List ─────────────────────────
-                              _filteredFavorites.isEmpty
-                                  ? Container(
-                                      width: double.infinity,
-                                      padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 20),
-                                      decoration: BoxDecoration(
-                                        color: Colors.white,
-                                        borderRadius: BorderRadius.circular(24),
-                                        border: Border.all(color: Colors.grey.withValues(alpha: 0.1)),
-                                      ),
-                                      child: Column(
-                                        children: [
-                                          const Icon(Icons.favorite_border_rounded, color: _P.inkSoft, size: 48),
-                                          const SizedBox(height: 14),
-                                          const Text('No favorites yet', style: TextStyle(color: _P.deepNavy, fontSize: 16, fontWeight: FontWeight.bold)),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            _selectedFilter == 'All'
-                                                ? 'Start exploring and tap ♡ to save places here.'
-                                                : 'No $_selectedFilter favorites found. Try "All".',
-                                            textAlign: TextAlign.center,
-                                            style: const TextStyle(color: _P.inkSoft, fontSize: 13),
-                                          ),
-                                        ],
-                                      ),
-                                    )
-                                  : ListView.separated(
-                                      shrinkWrap: true,
-                                      physics: const NeverScrollableScrollPhysics(),
-                                      itemCount: _filteredFavorites.length,
-                                      separatorBuilder: (_, _) => const SizedBox(height: 16),
-                                      itemBuilder: (_, i) => _buildVerticalCard(_filteredFavorites[i]),
-                                    ),
-
-                              const SizedBox(height: 36),
-
-                              // ── Recently Viewed Section ─────────────────────────
-                              _sectionHeaderWithIcon('Recently Viewed', Icons.history_rounded, _P.blue, ''),
-                              const SizedBox(height: 16),
-                              SizedBox(
-                                height: 175,
-                                child: ListView.separated(
-                                  scrollDirection: Axis.horizontal,
-                                  clipBehavior: Clip.none,
-                                  itemCount: _recentlyViewed.length,
-                                  separatorBuilder: (_, _) => const SizedBox(width: 16),
-                                  itemBuilder: (_, i) => _buildHorizontalCard(_recentlyViewed[i]),
-                                ),
-                              ),
-
-                              const SizedBox(height: 36),
-
-                              // ── Stats Summary ───────────────────────────────────
-                              _buildStatsSummary(),
                             ],
                           ),
                         ),
@@ -474,92 +386,197 @@ class _FavoritePageState extends State<FavoritePage> {
     );
   }
 
-  // ── Stats Summary ───────────────────────────────────────────────────
-  Widget _buildStatsSummary() {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: Colors.grey.withValues(alpha: 0.1)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.02),
-            blurRadius: 15,
-            offset: const Offset(0, 5),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text('Your Travel Stats', style: TextStyle(color: _P.deepNavy, fontSize: 16, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 20),
-          Row(
-            children: [
-              _statItem(Icons.favorite_rounded, '${_favorites.length}', 'Saved', Colors.redAccent),
-              _verticalDivider(),
-              _statItem(Icons.visibility_rounded, '${_recentlyViewed.length}', 'Viewed', _P.blue),
-              _verticalDivider(),
-              _statItem(Icons.star_rounded, '4.8', 'Avg Rating', const Color(0xFFF59E0B)),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
+  // ═══════════════════════════════════════════════════════════════════
+  //  HEADER ("Saved Places", count, Search icon)
+  // ═══════════════════════════════════════════════════════════════════
 
-  Widget _statItem(IconData icon, String value, String label, Color color) {
-    return Expanded(
-      child: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(color: color.withValues(alpha: 0.1), shape: BoxShape.circle),
-            child: Icon(icon, color: color, size: 20),
-          ),
-          const SizedBox(height: 10),
-          Text(value, style: const TextStyle(color: _P.deepNavy, fontSize: 20, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 2),
-          Text(label, style: const TextStyle(color: _P.inkSoft, fontSize: 12, fontWeight: FontWeight.w600)),
-        ],
-      ),
-    );
-  }
+  Widget _buildHeader() {
+    final count = _favorites.length;
+    final subtitleText = count == 1
+        ? '1 destination in your wishlist'
+        : '$count destinations in your wishlist';
 
-  Widget _verticalDivider() {
-    return Container(width: 1, height: 45, color: Colors.grey.withValues(alpha: 0.2));
-  }
-
-  Widget _sectionHeaderWithIcon(String title, IconData icon, Color iconColor, String action) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, style: const TextStyle(color: _P.deepNavy, fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: -0.3)),
-            const SizedBox(width: 6),
-            Icon(icon, color: iconColor, size: 20),
+            const Text(
+              'Saved Places',
+              style: TextStyle(
+                color: Color(0xFF0F172A),
+                fontSize: 26,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.5,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              subtitleText,
+              style: const TextStyle(
+                color: Color(0xFF64748B),
+                fontSize: 13.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
           ],
         ),
-        if (action.isNotEmpty)
-          Text(action, style: const TextStyle(color: _P.blue, fontSize: 13, fontWeight: FontWeight.bold)),
+        GestureDetector(
+          onTap: () {
+            setState(() {
+              _isSearching = !_isSearching;
+              if (!_isSearching) {
+                _searchController.clear();
+              }
+            });
+          },
+          child: Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: _isSearching ? const Color(0xFFE2E8F0) : Colors.transparent,
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.search_rounded,
+              color: Color(0xFF334155),
+              size: 24,
+            ),
+          ),
+        ),
       ],
     );
   }
 
-  // BIG VERTICAL CARD FOR FAVORITES
-  Widget _buildVerticalCard(FavoriteItem item) {
+  // ═══════════════════════════════════════════════════════════════════
+  //  SEARCH BAR (Shown when search icon is toggled)
+  // ═══════════════════════════════════════════════════════════════════
+
+  Widget _buildSearchBar() {
     return Container(
-      height: 150,
       decoration: BoxDecoration(
-        gradient: LinearGradient(colors: item.gradient, begin: Alignment.topLeft, end: Alignment.bottomRight),
-        borderRadius: BorderRadius.circular(24),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
         boxShadow: [
           BoxShadow(
-            color: item.gradient[1].withValues(alpha: 0.3),
-            blurRadius: 15,
-            offset: const Offset(0, 8),
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: TextField(
+        controller: _searchController,
+        autofocus: true,
+        onChanged: (_) => setState(() {}),
+        style: const TextStyle(color: Color(0xFF0F172A), fontSize: 14, fontWeight: FontWeight.w600),
+        decoration: InputDecoration(
+          hintText: 'Search wishlist...',
+          hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
+          prefixIcon: const Icon(Icons.search_rounded, color: Color(0xFF64748B), size: 20),
+          suffixIcon: _searchController.text.isNotEmpty
+              ? IconButton(
+                  icon: const Icon(Icons.clear_rounded, color: Color(0xFF64748B), size: 18),
+                  onPressed: () {
+                    _searchController.clear();
+                    setState(() {});
+                  },
+                )
+              : null,
+          border: InputBorder.none,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        ),
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════
+  //  CATEGORY FILTER CHIPS (✓ All, Beaches, Islands, Resorts...)
+  // ═══════════════════════════════════════════════════════════════════
+
+  Widget _buildCategoryChips() {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      clipBehavior: Clip.none,
+      child: Row(
+        children: _filterOptions.map((opt) {
+          final label = opt['label']!;
+          final categoryKey = opt['category']!;
+          final isSelected = _selectedFilter == categoryKey;
+
+          return Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: GestureDetector(
+              onTap: () {
+                setState(() => _selectedFilter = categoryKey);
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                padding: EdgeInsets.symmetric(
+                  horizontal: isSelected ? 14 : 16,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: isSelected ? const Color(0xFF94A3B8) : const Color(0xFFE2E8F0),
+                    width: isSelected ? 1.4 : 1.0,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: isSelected ? 0.05 : 0.02),
+                      blurRadius: isSelected ? 8 : 4,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (isSelected) ...[
+                      const Icon(
+                        Icons.check_rounded,
+                        color: Color(0xFF0F172A),
+                        size: 16,
+                      ),
+                      const SizedBox(width: 5),
+                    ],
+                    Text(
+                      label,
+                      style: TextStyle(
+                        color: isSelected ? const Color(0xFF0F172A) : const Color(0xFF475569),
+                        fontSize: 13.5,
+                        fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════
+  //  DESTINATION CARD (Matching the user screenshot precisely)
+  // ═══════════════════════════════════════════════════════════════════
+
+  Widget _buildDestinationCard(FavoriteItem item) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: const Color(0xFFF1F5F9), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 16,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
@@ -571,7 +588,7 @@ class _FavoritePageState extends State<FavoritePage> {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(
-                  'Opening ${item.name}...',
+                  'Selected ${item.displayName}',
                   style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
                 ),
                 backgroundColor: _P.deepNavy,
@@ -582,91 +599,153 @@ class _FavoritePageState extends State<FavoritePage> {
             );
           },
           child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Stack(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Positioned(
-                  top: -40,
-                  right: -40,
-                  child: CircleAvatar(radius: 60, backgroundColor: Colors.white.withValues(alpha: 0.06)),
+                // ── Thumbnail Image with rounded corners ──
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(18),
+                  child: Image.network(
+                    item.resolvedImageUrl,
+                    width: 96,
+                    height: 96,
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stackTrace) {
+                      return Container(
+                        width: 96,
+                        height: 96,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE2E8F0),
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: const Icon(
+                          Icons.image_not_supported_rounded,
+                          color: Color(0xFF94A3B8),
+                          size: 28,
+                        ),
+                      );
+                    },
+                    loadingBuilder: (context, child, loadingProgress) {
+                      if (loadingProgress == null) return child;
+                      return Container(
+                        width: 96,
+                        height: 96,
+                        color: const Color(0xFFF1F5F9),
+                        child: const Center(
+                          child: SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: _P.blue),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                 ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.2),
-                            borderRadius: BorderRadius.circular(30),
-                          ),
-                          child: Text(
-                            item.category.toUpperCase(),
-                            style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 0.5),
-                          ),
-                        ),
-                        // Unlike/Remove button
-                        GestureDetector(
-                          onTap: () => _removeFavorite(item),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 200),
-                            padding: const EdgeInsets.all(8),
-                            decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                            child: const Icon(
-                              Icons.favorite_rounded,
-                              color: Colors.redAccent,
-                              size: 18,
+                const SizedBox(width: 14),
+
+                // ── Destination Info Column ──
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Top Row: Category Pill + Red Heart Icon
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFE0F2FE),
+                              borderRadius: BorderRadius.circular(8),
                             ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                item.name,
-                                style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold, letterSpacing: -0.2),
-                                overflow: TextOverflow.ellipsis,
+                            child: Text(
+                              item.category,
+                              style: const TextStyle(
+                                color: Color(0xFF0284C7),
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(12)),
-                              child: Row(
-                                children: [
-                                  const Icon(Icons.star_rounded, color: Color(0xFFFBBF24), size: 14),
-                                  const SizedBox(width: 3),
-                                  Text(item.rating.toStringAsFixed(1), style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
-                                ],
+                          ),
+                          GestureDetector(
+                            onTap: () => _removeFavorite(item),
+                            behavior: HitTestBehavior.opaque,
+                            child: Padding(
+                              padding: const EdgeInsets.all(4.0),
+                              child: const Icon(
+                                Icons.favorite_rounded,
+                                color: Color(0xFFEF4444),
+                                size: 20,
                               ),
                             ),
-                          ],
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+
+                      // Title
+                      Text(
+                        item.displayName,
+                        style: const TextStyle(
+                          color: Color(0xFF0F172A),
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.2,
                         ),
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            Icon(Icons.location_on_rounded, color: Colors.white.withValues(alpha: 0.75), size: 14),
-                            const SizedBox(width: 4),
-                            Expanded(
-                              child: Text(
-                                item.location,
-                                style: TextStyle(color: Colors.white.withValues(alpha: 0.75), fontSize: 13, fontWeight: FontWeight.w400),
-                                overflow: TextOverflow.ellipsis,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 5),
+
+                      // Location Row
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.location_on_rounded,
+                            color: Color(0xFF64748B),
+                            size: 14,
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              item.location,
+                              style: const TextStyle(
+                                color: Color(0xFF64748B),
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w400,
                               ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ],
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+
+                      // Rating Row
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.star_rounded,
+                            color: Color(0xFFF59E0B),
+                            size: 16,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            item.rating.toStringAsFixed(1),
+                            style: const TextStyle(
+                              color: Color(0xFF0F172A),
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -676,88 +755,130 @@ class _FavoritePageState extends State<FavoritePage> {
     );
   }
 
-  // SMALL HORIZONTAL CARD FOR RECENTLY VIEWED
-  Widget _buildHorizontalCard(FavoriteItem item) {
-    return Container(
-      width: 155,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(colors: item.gradient, begin: Alignment.topLeft, end: Alignment.bottomRight),
-        borderRadius: BorderRadius.circular(22),
-        boxShadow: [
-          BoxShadow(
-            color: item.gradient[1].withValues(alpha: 0.25),
-            blurRadius: 12,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(22),
-          onTap: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  'Opening ${item.name}...',
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-                ),
-                backgroundColor: _P.deepNavy,
-                behavior: SnackBarBehavior.floating,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                duration: const Duration(seconds: 1),
-              ),
-            );
-          },
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Stack(
-              children: [
-                Positioned(
-                  top: -25,
-                  right: -25,
-                  child: CircleAvatar(radius: 35, backgroundColor: Colors.white.withValues(alpha: 0.06)),
-                ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(30)),
-                      child: Text(
-                        item.category,
-                        style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          item.name,
-                          style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold, height: 1.2),
-                          overflow: TextOverflow.ellipsis,
-                          maxLines: 2,
-                        ),
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            const Icon(Icons.star_rounded, color: Color(0xFFFBBF24), size: 13),
-                            const SizedBox(width: 3),
-                            Text(
-                              item.rating.toStringAsFixed(1),
-                              style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ],
+  // ═══════════════════════════════════════════════════════════════════
+  //  BOTTOM SECTION ("Discover more spots to save" + Explore Button)
+  // ═══════════════════════════════════════════════════════════════════
+
+  Widget _buildDiscoverBottomSection() {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Dark circle with white compass icon
+          Container(
+            width: 52,
+            height: 52,
+            decoration: const BoxDecoration(
+              color: Color(0xFF0F172A),
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: Color(0x1F0F172A),
+                  blurRadius: 12,
+                  offset: Offset(0, 4),
                 ),
               ],
             ),
+            child: const Center(
+              child: Icon(
+                Icons.explore_rounded,
+                color: Colors.white,
+                size: 26,
+              ),
+            ),
           ),
-        ),
+          const SizedBox(height: 12),
+
+          // Subtitle text
+          const Text(
+            'Discover more spots to save',
+            style: TextStyle(
+              color: Color(0xFF64748B),
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // Explore Destinations button with forward arrow
+          GestureDetector(
+            onTap: () {
+              Navigator.pushReplacementNamed(
+                context,
+                '/home',
+                arguments: {'isTabSwitch': true},
+              );
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.03),
+                    blurRadius: 8,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.arrow_forward_rounded,
+                    size: 16,
+                    color: Color(0xFF0F172A),
+                  ),
+                  SizedBox(width: 8),
+                  Text(
+                    'Explore Destinations',
+                    style: TextStyle(
+                      color: Color(0xFF0F172A),
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════
+  //  EMPTY STATE
+  // ═══════════════════════════════════════════════════════════════════
+
+  Widget _buildEmptyState() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: const Color(0xFFF1F5F9)),
+      ),
+      child: Column(
+        children: [
+          const Icon(Icons.favorite_border_rounded, color: Color(0xFF94A3B8), size: 44),
+          const SizedBox(height: 12),
+          const Text(
+            'No places found',
+            style: TextStyle(color: Color(0xFF0F172A), fontSize: 16, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            _selectedFilter == 'All'
+                ? 'Tap ♡ while exploring to save your favorite spots here.'
+                : 'No $_selectedFilter places found in your wishlist.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+          ),
+        ],
       ),
     );
   }

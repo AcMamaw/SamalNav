@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import '../models/app_role.dart';
 import '../services/role_service.dart';
 import '../theme/palette.dart';
@@ -34,6 +36,61 @@ class RoleNavItem {
 class _RoleDashboardShellState extends State<RoleDashboardShell> {
   int _selectedIndex = 0;
   bool _isSigningOut = false;
+  bool _isNavVisible = true;
+  Timer? _stopScrollTimer;
+
+  @override
+  void dispose() {
+    _stopScrollTimer?.cancel();
+    super.dispose();
+  }
+
+  void _handleScroll(ScrollNotification notification) {
+    if (notification.metrics.axis != Axis.vertical) return;
+
+    if (notification is UserScrollNotification) {
+      if (notification.direction == ScrollDirection.reverse) {
+        _hideNav();
+      } else if (notification.direction == ScrollDirection.forward) {
+        _showNav();
+      } else if (notification.direction == ScrollDirection.idle) {
+        _scheduleAutoRestore(delay: const Duration(milliseconds: 700));
+      }
+    } else if (notification is ScrollUpdateNotification) {
+      final delta = notification.scrollDelta ?? 0.0;
+      if (delta > 6.0) {
+        _hideNav();
+      } else if (delta < -6.0) {
+        _showNav();
+      }
+    } else if (notification is ScrollEndNotification) {
+      _scheduleAutoRestore(delay: const Duration(milliseconds: 700));
+    }
+  }
+
+  void _hideNav() {
+    _stopScrollTimer?.cancel();
+    if (_isNavVisible && mounted) {
+      setState(() => _isNavVisible = false);
+    }
+    _scheduleAutoRestore(delay: const Duration(milliseconds: 1400));
+  }
+
+  void _showNav() {
+    _stopScrollTimer?.cancel();
+    if (!_isNavVisible && mounted) {
+      setState(() => _isNavVisible = true);
+    }
+  }
+
+  void _scheduleAutoRestore({required Duration delay}) {
+    _stopScrollTimer?.cancel();
+    _stopScrollTimer = Timer(delay, () {
+      if (mounted && !_isNavVisible) {
+        setState(() => _isNavVisible = true);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -107,31 +164,57 @@ class _RoleDashboardShellState extends State<RoleDashboardShell> {
           ),
         ],
       ),
-      body: Row(
-        children: [
-          if (isWide) _buildSideNav(),
-          Expanded(
-            child: IndexedStack(
-              index: _selectedIndex,
-              children: widget.pages,
+      body: NotificationListener<ScrollNotification>(
+        onNotification: (notification) {
+          _handleScroll(notification);
+          return false;
+        },
+        child: Stack(
+          children: [
+            Row(
+              children: [
+                if (isWide) _buildSideNav(),
+                Expanded(
+                  child: IndexedStack(
+                    index: _selectedIndex,
+                    children: widget.pages,
+                  ),
+                ),
+              ],
             ),
-          ),
-        ],
-      ),
-      bottomNavigationBar: isWide
-          ? null
-          : NavigationBar(
-              selectedIndex: _selectedIndex,
-              onDestinationSelected: (i) => setState(() => _selectedIndex = i),
-              destinations: widget.navItems
-                  .map(
-                    (item) => NavigationDestination(
-                      icon: Icon(item.icon),
-                      label: item.label,
+            if (!isWide)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: IgnorePointer(
+                  ignoring: !_isNavVisible,
+                  child: AnimatedSlide(
+                    offset: _isNavVisible ? Offset.zero : const Offset(0, 1.5),
+                    duration: const Duration(milliseconds: 300),
+                    curve: Curves.easeInOutCubic,
+                    child: AnimatedOpacity(
+                      opacity: _isNavVisible ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 220),
+                      child: NavigationBar(
+                        selectedIndex: _selectedIndex,
+                        onDestinationSelected: (i) => setState(() => _selectedIndex = i),
+                        destinations: widget.navItems
+                            .map(
+                              (item) => NavigationDestination(
+                                icon: Icon(item.icon),
+                                label: item.label,
+                              ),
+                            )
+                            .toList(),
+                      ),
                     ),
-                  )
-                  .toList(),
-            ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 
