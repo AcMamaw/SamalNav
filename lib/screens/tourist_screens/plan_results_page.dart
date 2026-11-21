@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:latlong2/latlong.dart';
 import '../../theme/palette.dart';
 import '../../algorithms/moga_engine.dart';
+import '../../models/itinerary_draft.dart';
+import '../../state/app_state.dart';
+import '../../services/routing_service.dart';
 
 typedef _P = AppPalette;
 
@@ -15,6 +19,7 @@ class PlanResultsPage extends StatefulWidget {
   final RouteResult? dayResult;
   final ItineraryResult? itineraryResult;
   final DateTime tripStartDate;
+  final ItineraryDraft? draft;
 
   const PlanResultsPage({
     super.key,
@@ -22,6 +27,7 @@ class PlanResultsPage extends StatefulWidget {
     required this.tripStartDate,
     this.dayResult,
     this.itineraryResult,
+    this.draft,
   }) : assert(dayResult != null || itineraryResult != null, 'Provide either dayResult or itineraryResult');
 
   @override
@@ -93,6 +99,22 @@ class _PlanResultsPageState extends State<PlanResultsPage> with SingleTickerProv
                   _buildTopBar(context),
                   const SizedBox(height: 18),
                   _buildHeroSummary(),
+                  if (widget.draft != null) ...[
+                    const SizedBox(height: 12),
+                    _buildDraftStatus(widget.draft!),
+                  ],
+                  if (_isDayResult && !widget.dayResult!.feasibility.isFeasible)
+                    _buildFeasibilityNotice(
+                      'This day exceeds the ${widget.dayResult!.feasibility.availableHours.toStringAsFixed(1)} hour limit by '
+                      '${widget.dayResult!.feasibility.overByHours.toStringAsFixed(1)} hours '
+                      '(${widget.dayResult!.feasibility.requiredHours.toStringAsFixed(1)} hours required).',
+                    ),
+                  if (!_isDayResult && widget.itineraryResult!.violations.isNotEmpty)
+                    ...widget.itineraryResult!.violations.map((violation) => _buildFeasibilityNotice(
+                      'Day ${violation.dayNumber}: the schedule reaches ${violation.requiredHours.toStringAsFixed(1)} hours at '
+                      '${widget.destinations[violation.destinationIndex].name}, exceeding the daily limit by '
+                      '${violation.overByHours.toStringAsFixed(1)} hours.',
+                    )),
                   const SizedBox(height: 26),
                   AnimatedBuilder(
                     animation: _revealController,
@@ -113,6 +135,48 @@ class _PlanResultsPageState extends State<PlanResultsPage> with SingleTickerProv
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildDraftStatus(ItineraryDraft draft) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _P.iceBlue),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Manual selection · Not saved',
+            style: TextStyle(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${draft.stops.where((stop) => stop.isIncluded).length} selected destination(s)',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFeasibilityNotice(String message) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 14),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF3E0),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFFFCC80)),
+      ),
+      child: Text(
+        message,
+        style: const TextStyle(color: Color(0xFF7A4100), fontWeight: FontWeight.w700),
       ),
     );
   }
@@ -245,7 +309,10 @@ class _PlanResultsPageState extends State<PlanResultsPage> with SingleTickerProv
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _sectionTitle('Day-by-day plan', '${result.days.length} days, optimized individually.'),
+        _sectionTitle(
+          'Day-by-day plan',
+          '${result.days.length} assigned days, optimized within each day.',
+        ),
         const SizedBox(height: 18),
         ...result.days.map((day) => _buildDayCard(day)),
       ],
@@ -459,6 +526,63 @@ class _PlanResultsPageState extends State<PlanResultsPage> with SingleTickerProv
   Widget _buildViewMapButton(BuildContext context) {
     return _Tappable(
       onTap: () {
+        final List<LatLng> waypoints = [];
+        final List<String> waypointNames = [];
+        double totalDist = 0.0;
+        double totalDur = 0.0;
+
+        if (widget.dayResult != null) {
+          for (final idx in widget.dayResult!.stopOrder) {
+            if (idx >= 0 && idx < widget.destinations.length) {
+              final d = widget.destinations[idx];
+              waypoints.add(LatLng(d.lat, d.lng));
+              waypointNames.add(d.name);
+            }
+          }
+          totalDist = widget.dayResult!.totalDistanceKm;
+          totalDur = widget.dayResult!.totalTimeHours * 60;
+        } else if (widget.itineraryResult != null) {
+          for (final day in widget.itineraryResult!.days) {
+            for (final idx in day.stopOrder) {
+              if (idx >= 0 && idx < widget.destinations.length) {
+                final d = widget.destinations[idx];
+                final pt = LatLng(d.lat, d.lng);
+                if (!waypoints.contains(pt)) {
+                  waypoints.add(pt);
+                  waypointNames.add(d.name);
+                }
+              }
+            }
+          }
+          totalDist = widget.itineraryResult!.totalDistanceKm;
+          totalDur = widget.itineraryResult!.days.fold(0.0, (s, d) => s + d.timeHours) * 60;
+        }
+
+        if (waypoints.isNotEmpty) {
+          AppState.setActiveRoute(
+            polyline: waypoints,
+            waypoints: waypoints,
+            waypointNames: waypointNames,
+            distanceKm: totalDist,
+            durationMinutes: totalDur,
+          );
+
+          RoutingService.getRoute(
+            waypoints: waypoints,
+            waypointNames: waypointNames,
+          ).then((routeData) {
+            if (routeData != null && routeData.points.isNotEmpty) {
+              AppState.setActiveRoute(
+                polyline: routeData.points,
+                waypoints: waypoints,
+                waypointNames: waypointNames,
+                distanceKm: routeData.distanceKm,
+                durationMinutes: routeData.durationMinutes,
+              );
+            }
+          }).catchError((_) {});
+        }
+
         Navigator.of(context).pushReplacementNamed('/map', arguments: {'isTabSwitch': true});
       },
       child: Container(

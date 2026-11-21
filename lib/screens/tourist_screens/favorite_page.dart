@@ -13,7 +13,8 @@ class FavoriteItem {
   final String? destinationId;
   final String name;
   final String location;
-  final double rating;
+  final double? rating;
+  final bool ratingAvailable;
   final String category;
   final String? imageUrl;
   final List<Color> gradient;
@@ -25,11 +26,23 @@ class FavoriteItem {
     required this.name,
     required this.location,
     required this.rating,
+    this.ratingAvailable = false,
     required this.category,
     this.imageUrl,
     required this.gradient,
     this.isLiked = true,
   });
+
+  static double? parseValidRating(Object? raw) {
+    final value = switch (raw) {
+      num number => number.toDouble(),
+      String text => double.tryParse(text),
+      _ => null,
+    };
+    return value != null && value.isFinite && value >= 0 && value <= 5
+        ? value
+        : null;
+  }
 
   // Map category → gradient colors
   static List<Color> gradientForCategory(String category) {
@@ -735,7 +748,7 @@ class _FavoritePageState extends State<FavoritePage> {
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            item.rating.toStringAsFixed(1),
+                            item.rating != null ? item.rating!.toStringAsFixed(1) : 'Unrated',
                             style: const TextStyle(
                               color: Color(0xFF0F172A),
                               fontSize: 12.5,

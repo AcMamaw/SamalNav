@@ -9,6 +9,9 @@ class AppState {
   /// Detailed polyline coordinates along actual roads and trails (from OSRM).
   static List<LatLng>? activeRoutePolyline;
 
+  /// Route segments for multi-stop journeys.
+  static List<List<LatLng>> activeRouteSegments = [];
+
   /// Key stop waypoints (Index 0 = My Current Location, 1 = Stop 1, 2 = Stop 2, etc.).
   static List<LatLng>? activeRouteWaypoints;
 
@@ -39,6 +42,7 @@ class AppState {
     double? durationMinutes,
   }) {
     activeRoutePolyline = polyline;
+    activeRouteSegments = [polyline];
     activeRouteWaypoints = waypoints ?? (polyline.length >= 2 ? [polyline.first, polyline.last] : null);
     activeRouteWaypointNames = waypointNames;
     activeRouteDistanceKm = distanceKm;
@@ -51,6 +55,13 @@ class AppState {
     if (completedStops.isNotEmpty) {
       completedStops[0] = true; // Starting point is already reached
     }
+    routeUpdateNotifier.value++;
+  }
+
+  static void setActiveRouteSegments(List<List<LatLng>> segments) {
+    activeRouteSegments = segments.map((segment) => List<LatLng>.from(segment)).toList();
+    activeRoutePolyline = activeRouteSegments.expand((segment) => segment).toList();
+    hasActiveRoute = activeRoutePolyline!.isNotEmpty;
     routeUpdateNotifier.value++;
   }
 
@@ -73,6 +84,7 @@ class AppState {
   /// Clears the active route.
   static void clear() {
     activeRoutePolyline = null;
+    activeRouteSegments = [];
     activeRouteWaypoints = null;
     activeRouteWaypointNames = null;
     activeRouteDistanceKm = null;

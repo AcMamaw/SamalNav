@@ -101,7 +101,7 @@ final Map<String, List<Review>> globalReviews = {
 
 // Helper function to get the average rating from a list of reviews.
 // Returns the default rating if no reviews exist.
-double getAverageRating(String destinationName, double defaultRating) {
+double? getAverageRating(String destinationName, double? defaultRating) {
   final reviews = globalReviews[destinationName];
   if (reviews == null || reviews.isEmpty) {
     return defaultRating;

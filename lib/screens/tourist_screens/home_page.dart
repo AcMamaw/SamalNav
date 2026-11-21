@@ -11,7 +11,8 @@ typedef _P = AppPalette;
 class Place {
   final String name;
   final String location;
-  final double rating;
+  final double? rating;
+  final bool ratingAvailable;
   final String category; // Beach, Resort, Falls, Forest, Mountain, Island, Historical, Hotel
   final List<Color> gradient;
   final String description;
@@ -25,6 +26,7 @@ class Place {
     required this.name,
     required this.location,
     required this.rating,
+    this.ratingAvailable = false,
     required this.category,
     required this.gradient,
     required this.description,
@@ -67,7 +69,8 @@ class Place {
     return Place(
       name: rec.name,
       location: rec.location,
-      rating: rec.rating,
+      rating: rec.availableRating,
+      ratingAvailable: rec.availableRating != null,
       category: rec.category,
       gradient: grad,
       description: rec.description != null && rec.description!.isNotEmpty
@@ -368,7 +371,7 @@ class _HomePageState extends State<HomePage> {
 
   List<Place> get _popularPlaces {
     final sorted = List<Place>.from(_places)
-      ..sort((a, b) => b.rating.compareTo(a.rating));
+      ..sort((a, b) => (b.rating ?? 0.0).compareTo(a.rating ?? 0.0));
     return sorted.take(5).toList();
   }
 
@@ -1022,7 +1025,7 @@ class _HomePageState extends State<HomePage> {
                               ),
                               const SizedBox(width: 3),
                               Text(
-                                avgRating.toStringAsFixed(1),
+                                avgRating != null ? avgRating.toStringAsFixed(1) : 'N/A',
                                 style: const TextStyle(
                                   color: _P.deepNavy,
                                   fontSize: 12,
@@ -1181,7 +1184,7 @@ class _HomePageState extends State<HomePage> {
                 ),
                 const SizedBox(width: 2),
                 Text(
-                  getAverageRating(place.name, place.rating).toStringAsFixed(1),
+                  getAverageRating(place.name, place.rating)?.toStringAsFixed(1) ?? 'N/A',
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 11,
@@ -1887,7 +1890,7 @@ class _HomePageState extends State<HomePage> {
 
   // ── Rating Summary (Google Play Store Style) ──
   // ignore: unused_element
-  Widget _buildRatingSummary(String placeName, double defaultRating) {
+  Widget _buildRatingSummary(String placeName, double? defaultRating) {
     final reviews = globalReviews[placeName] ?? [];
     final avgRating = getAverageRating(placeName, defaultRating);
     final totalReviews = reviews.length;
@@ -1946,7 +1949,7 @@ class _HomePageState extends State<HomePage> {
               Column(
                 children: [
                   Text(
-                    avgRating.toStringAsFixed(1),
+                    avgRating != null ? avgRating.toStringAsFixed(1) : 'N/A',
                     style: const TextStyle(
                       color: _P.deepNavy,
                       fontSize: 42,
@@ -1957,7 +1960,7 @@ class _HomePageState extends State<HomePage> {
                   const SizedBox(height: 4),
                   Row(
                     children: List.generate(5, (i) {
-                      final filled = avgRating - i;
+                      final filled = (avgRating ?? 0.0) - i;
                       return Icon(
                         filled >= 0.75
                             ? Icons.star_rounded
@@ -2771,7 +2774,7 @@ class _PlaceDetailsPageState extends State<PlaceDetailsPage> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      _buildSummaryCard('Rating', '⭐ ${place.rating}'),
+                      _buildSummaryCard('Rating', place.rating != null ? '⭐ ${place.rating!.toStringAsFixed(1)}' : 'Unrated'),
                       _buildSummaryCard('Category', place.category, isBlue: true),
                       _buildSummaryCard('Fee', place.price.replaceAll(' entrance', '')),
                     ],

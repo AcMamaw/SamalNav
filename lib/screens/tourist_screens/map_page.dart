@@ -20,7 +20,7 @@ typedef _P = AppPalette;
 class MapPlace {
   final String name;
   final String location;  
-  final double rating;
+  final double? rating;
   final String category;
   final LatLng coords;
   final List<Color> gradient;
@@ -74,7 +74,7 @@ class MapPlace {
     return MapPlace(
       name: rec.name,
       location: rec.location,
-      rating: rec.rating,
+      rating: rec.availableRating,
       category: rec.category,
       coords: LatLng(rec.lat, rec.lng),
       gradient: grad,
@@ -82,7 +82,7 @@ class MapPlace {
       isUnderMaintenance: rec.isMaintenance,
       imageUrl: rec.primaryImageUrl,
       description: rec.description,
-      entranceFee: rec.entranceFee,
+      entranceFee: rec.entranceFee ?? 0.0,
     );
   }
 }
@@ -1081,7 +1081,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
                             children: [
                               const Icon(Icons.star_rounded, color: Color(0xFFFFA726), size: 12),
                               const SizedBox(width: 2),
-                              Text(place.rating.toString(),
+                              Text(place.rating != null ? place.rating!.toStringAsFixed(1) : 'Unrated',
                                   style: const TextStyle(color: _P.deepNavy, fontSize: 11, fontWeight: FontWeight.w800)),
                             ],
                           ),
@@ -1204,7 +1204,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
                     children: [
                       const Icon(Icons.star_rounded, color: Color(0xFFFFA726), size: 16),
                       const SizedBox(width: 4),
-                      Text(place.rating.toString(),
+                      Text(place.rating != null ? place.rating!.toStringAsFixed(1) : 'Unrated',
                           style: const TextStyle(color: _P.deepNavy, fontSize: 14, fontWeight: FontWeight.w800)),
                     ],
                   ),
