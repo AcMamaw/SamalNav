@@ -6,6 +6,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:samal_nav/algorithms/manual_selection_workflow.dart';
 import 'package:samal_nav/models/destination_record.dart';
 import 'package:samal_nav/models/itinerary_draft.dart';
+import 'package:samal_nav/models/pre_booked_reservation.dart';
 import 'package:samal_nav/services/local_itinerary_draft_store.dart';
 
 const _idA = '11111111-1111-4111-8111-111111111111';
@@ -27,7 +28,7 @@ void main() {
   setUp(() async {
     draftBox = await Hive.openBox<String>(LocalItineraryDraftStore.boxName);
     await draftBox.clear();
-    store = LocalItineraryDraftStore(box: draftBox);
+    store = LocalItineraryDraftStore(box: draftBox, ownerId: 'test-tourist');
   });
 
   tearDownAll(() async {
@@ -43,7 +44,7 @@ void main() {
       await draftBox.close();
 
       draftBox = await Hive.openBox<String>(LocalItineraryDraftStore.boxName);
-      store = LocalItineraryDraftStore(box: draftBox);
+      store = LocalItineraryDraftStore(box: draftBox, ownerId: 'test-tourist');
       final reopened = store.readDraft(draft.id);
 
       expect(reopened, isNotNull);
@@ -70,7 +71,9 @@ void main() {
   test(
     'editing and saving replaces the same draft without losing stop metadata',
     () async {
-      final original = _draft();
+      final original = _draft().addPreBookedReservation(
+        _reservation('keep-me'),
+      );
       await store.saveDraft(original);
       final edited = const ManualSelectionDraftBuilder().build(
         destinations: [_record(_idA, 'A'), _record(_idB, 'B')],
@@ -102,6 +105,7 @@ void main() {
         reopened.single.stops.last.provenance,
         original.stops.first.provenance,
       );
+      expect(reopened.single.preBookedReservations.single.id, 'keep-me');
     },
   );
 
@@ -158,7 +162,7 @@ void main() {
       await draftBox.close();
 
       draftBox = await Hive.openBox<String>(LocalItineraryDraftStore.boxName);
-      store = LocalItineraryDraftStore(box: draftBox);
+      store = LocalItineraryDraftStore(box: draftBox, ownerId: 'test-tourist');
       final reopened = store.readDraft(reordered.id)!;
 
       expect(reopened.stops.map((stop) => stop.destinationId), [
@@ -202,6 +206,151 @@ void main() {
     expect(draftBox.get('draft:future-record'), raw);
   });
 
+  test(
+    'round-trips multiple Pre-Booked records and their input provenance',
+    () async {
+      final ownedStore = LocalItineraryDraftStore(
+        box: draftBox,
+        ownerId: 'tourist-a',
+      );
+      final draft = _draft()
+          .addPreBookedReservation(_reservation('stay', accommodation: true))
+          .addPreBookedReservation(
+            _reservation(
+              'dining',
+              appointmentTime: ReservationAppointmentTime(
+                startsAt: DateTime.utc(2026, 2, 10, 18),
+                suppliedAs: AppointmentTimeInputKind.startOnly,
+              ),
+              locationSnapshot: 'Kaputian',
+              latitude: 7.0,
+              longitude: 125.7,
+              locationSource: ReservationLocationSource.touristEntered,
+            ),
+          );
+
+      await ownedStore.saveDraft(draft);
+      final reopened = ownedStore.readDraft(draft.id)!;
+
+      expect(reopened.preBookedReservations, hasLength(2));
+      expect(reopened.preBookedReservations.first.id, 'stay');
+      expect(
+        reopened.preBookedReservations.first.accommodationStay!.checkInDate
+            .toIso8601String(),
+        '2026-02-10',
+      );
+      expect(
+        reopened.preBookedReservations.last.appointmentTime!.suppliedAs,
+        AppointmentTimeInputKind.startOnly,
+      );
+      final savedRecord =
+          jsonDecode(draftBox.get('draft:${draft.id}')!)
+              as Map<String, dynamic>;
+      final serializedReservations =
+          (savedRecord['draft']
+                  as Map<String, dynamic>)['preBookedReservations']
+              as List<dynamic>;
+      expect(
+        ((serializedReservations[1] as Map<String, dynamic>)['appointmentTime']
+            as Map<String, dynamic>)['timeZone'],
+        reservationScheduleTimeZone,
+      );
+      expect(
+        reopened.preBookedReservations.last.verificationLabel,
+        reservationVerificationLabel,
+      );
+    },
+  );
+
+  test('supports local persistence for all planning methods', () async {
+    final ownedStore = LocalItineraryDraftStore(
+      box: draftBox,
+      ownerId: 'tourist-a',
+    );
+    final manual = _draft().addPreBookedReservation(_reservation('manual'));
+    final system = ItineraryDraft(
+      id: 'system-draft',
+      method: PlanningMethod.systemGenerated,
+      stage: DraftStage.recommendationReview,
+      createdAt: DateTime.utc(2026, 2, 1),
+      updatedAt: DateTime.utc(2026, 2, 1),
+      trip: _trip(days: 2, hours: 7),
+      stops: const [],
+      carsRunReference: const CarsRunReference('cars-run'),
+      preBookedReservations: [_reservation('system')],
+    );
+    final circuit = ItineraryDraft(
+      id: 'circuit-draft',
+      method: PlanningMethod.circuitBased,
+      stage: DraftStage.draftReview,
+      createdAt: DateTime.utc(2026, 2, 1),
+      updatedAt: DateTime.utc(2026, 2, 1),
+      trip: _trip(days: 2, hours: 7),
+      stops: const [],
+      selectedCircuits: const [
+        CircuitReference(id: 'circuit-1', name: 'North'),
+      ],
+      preBookedReservations: [_reservation('circuit')],
+    );
+
+    await ownedStore.saveDraft(manual);
+    await ownedStore.saveDraft(system);
+    await ownedStore.saveDraft(circuit);
+
+    final restored = ownedStore.readDrafts();
+    expect(restored, hasLength(3));
+    expect(
+      restored.map((draft) => draft.method).toSet(),
+      PlanningMethod.values.toSet(),
+    );
+    expect(
+      restored.map((draft) => draft.preBookedReservations.single.id).toSet(),
+      {'manual', 'system', 'circuit'},
+    );
+  });
+
+  test(
+    'reservation records require and enforce authenticated local ownership',
+    () async {
+      final privateDraft = _draft().addPreBookedReservation(
+        _reservation('private'),
+      );
+      final unownedStore = LocalItineraryDraftStore(box: draftBox);
+      await expectLater(unownedStore.saveDraft(privateDraft), throwsStateError);
+
+      final ownerA = LocalItineraryDraftStore(
+        box: draftBox,
+        ownerId: 'tourist-a',
+      );
+      await ownerA.saveDraft(privateDraft);
+      final ownerB = LocalItineraryDraftStore(
+        box: draftBox,
+        ownerId: 'tourist-b',
+      );
+      expect(ownerB.readDraft(privateDraft.id), isNull);
+      expect(ownerB.readDrafts(), isEmpty);
+      await expectLater(ownerB.saveDraft(privateDraft), throwsStateError);
+      expect(
+        ownerA.readDraft(privateDraft.id)!.preBookedReservations.single.id,
+        'private',
+      );
+    },
+  );
+
+  test('older draft payloads without reservations remain readable', () async {
+    final saved = _draft();
+    await store.saveDraft(saved);
+    final key = 'draft:${saved.id}';
+    final record = jsonDecode(draftBox.get(key)!) as Map<String, dynamic>;
+    (record['draft'] as Map<String, dynamic>).remove('preBookedReservations');
+    record.remove('ownerId');
+    await draftBox.put(key, jsonEncode(record));
+
+    final reopened = store.readDraft(saved.id)!;
+    expect(reopened.preBookedReservations, isEmpty);
+    expect(reopened.stops, hasLength(saved.stops.length));
+  });
+
   test('refuses saved or optimized records without changing the box', () async {
     final draft = _draft();
     final savedStage = ItineraryDraft(
@@ -218,6 +367,35 @@ void main() {
     expect(draftBox.isEmpty, isTrue);
   });
 }
+
+PreBookedReservation _reservation(
+  String id, {
+  bool accommodation = false,
+  ReservationAppointmentTime? appointmentTime,
+  String? locationSnapshot,
+  double? latitude,
+  double? longitude,
+  ReservationLocationSource locationSource = ReservationLocationSource.unknown,
+}) => PreBookedReservation(
+  id: id,
+  type: accommodation
+      ? PreBookedReservationType.accommodation
+      : PreBookedReservationType.activity,
+  nameSnapshot: 'Tourist-reported $id',
+  locationSnapshot: locationSnapshot,
+  latitude: latitude,
+  longitude: longitude,
+  locationSource: locationSource,
+  appointmentTime: appointmentTime,
+  accommodationStay: accommodation
+      ? ReservationAccommodationStay(
+          checkInDate: ReservationLocalDate.parse('2026-02-10'),
+          checkOutDate: ReservationLocalDate.parse('2026-02-11'),
+        )
+      : null,
+  createdAt: DateTime.utc(2026, 2, 1),
+  updatedAt: DateTime.utc(2026, 2, 1),
+);
 
 ItineraryDraft _draft({bool excludeFirstStop = false}) {
   final trip = _trip(

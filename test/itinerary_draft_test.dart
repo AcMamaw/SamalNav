@@ -1,11 +1,71 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:samal_nav/models/destination_record.dart';
 import 'package:samal_nav/models/itinerary_draft.dart';
+import 'package:samal_nav/models/pre_booked_reservation.dart';
 
 const _idA = '11111111-1111-4111-8111-111111111111';
 
 void main() {
   group('ItineraryDraft', () {
+    test(
+      'adds, edits, and removes reservations without replacing the draft',
+      () {
+        final timestamp = DateTime.utc(2026, 1, 2);
+        final original =
+            ItineraryDraft.newManual(
+                  trip: TripConfiguration(
+                    durationDays: 1,
+                    availableHoursPerDay: 8,
+                  ),
+                  now: timestamp,
+                )
+                .transitionTo(DraftStage.selecting, now: timestamp)
+                .transitionTo(DraftStage.draftReview, now: timestamp);
+        final reservation = PreBookedReservation(
+          id: 'external-1',
+          type: PreBookedReservationType.activity,
+          nameSnapshot: 'Snorkeling reservation',
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        );
+
+        final added = original.addPreBookedReservation(
+          reservation,
+          now: timestamp.add(const Duration(minutes: 1)),
+        );
+        final editedRecord = PreBookedReservation(
+          id: reservation.id,
+          type: reservation.type,
+          nameSnapshot: 'Updated snorkeling reservation',
+          createdAt: reservation.createdAt,
+          updatedAt: timestamp.add(const Duration(minutes: 2)),
+        );
+        final edited = added.updatePreBookedReservation(
+          reservation.id,
+          editedRecord,
+          now: timestamp.add(const Duration(minutes: 2)),
+        );
+        final removed = edited.removePreBookedReservation(
+          reservation.id,
+          now: timestamp.add(const Duration(minutes: 3)),
+        );
+
+        expect(added.id, original.id);
+        expect(added.method, original.method);
+        expect(added.preBookedReservations.single.id, reservation.id);
+        expect(
+          edited.preBookedReservations.single.nameSnapshot,
+          editedRecord.nameSnapshot,
+        );
+        expect(
+          edited.preBookedReservations.single.createdAt,
+          reservation.createdAt,
+        );
+        expect(removed.preBookedReservations, isEmpty);
+        expect(removed.trip, same(original.trip));
+      },
+    );
+
     test(
       'creates a stable manual draft with empty circuit and CARS references',
       () {

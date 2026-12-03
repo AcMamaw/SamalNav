@@ -29,7 +29,7 @@ void main() {
 
     expect(find.text('Preferences are unconfirmed'), findsOneWidget);
     expect(
-      find.textContaining('Persistent confirmation is unavailable'),
+      find.textContaining('Selected-category confirmation is unavailable'),
       findsOneWidget,
     );
     await _scrollTo(tester, find.textContaining('Budget basis'));
@@ -68,6 +68,57 @@ void main() {
     expect(service.lastSnapshot!.preferencesConfirmed, isFalse);
   });
 
+  testWidgets('explicit no-preference action persists confirmation', (
+    tester,
+  ) async {
+    final service = _FakeProfileService(client, initial: _snapshot());
+    await tester.pumpWidget(_app(service));
+    await tester.pumpAndSettle();
+
+    await _scrollTo(tester, find.byKey(const Key('confirm_no_preferences')));
+    await tester.tap(find.byKey(const Key('confirm_no_preferences')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Confirm no preference'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('confirm_no_preferences_action')));
+    await tester.pumpAndSettle();
+
+    expect(service.confirmationCalls, 1);
+    expect(service.updatedProfile!.preferredCategories, isEmpty);
+    expect(service.lastSnapshot!.preferencesConfirmed, isTrue);
+    expect(service.lastSnapshot!.preferencesConfirmedAt, isNotNull);
+    expect(find.text('No preferences confirmed and saved.'), findsOneWidget);
+  });
+
+  testWidgets('failed no-preference confirmation preserves prior snapshot', (
+    tester,
+  ) async {
+    final service = _FakeProfileService(client, initial: _snapshot())
+      ..confirmationError = const TouristPlanningProfileStorageException(
+        'Confirmation was not saved.',
+      );
+    final previous = service.initial;
+    await tester.pumpWidget(_app(service));
+    await tester.pumpAndSettle();
+
+    await _scrollTo(tester, find.byKey(const Key('confirm_no_preferences')));
+    await tester.tap(find.byKey(const Key('confirm_no_preferences')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirm_no_preferences_action')));
+    await tester.pumpAndSettle();
+
+    expect(service.confirmationCalls, 1);
+    expect(service.lastSnapshot, same(previous));
+    await _scrollTo(tester, find.byKey(const Key('save_error')));
+    expect(
+      find.text(
+        'Confirmation was not saved. Your last saved profile is unchanged.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('No preferences confirmed and saved.'), findsNothing);
+  });
+
   testWidgets('does not infer adults when subgroup counts are unknown', (
     tester,
   ) async {
@@ -102,7 +153,7 @@ void main() {
     await _tapReviewButton(tester);
     expect(find.text('Review planning preferences'), findsOneWidget);
     expect(
-      find.textContaining('profile will remain unconfirmed after saving'),
+      find.textContaining('does not confirm interest or no-preference status'),
       findsOneWidget,
     );
     await tester.tap(find.byKey(const Key('confirm_save_preferences')));
@@ -121,7 +172,7 @@ void main() {
     expect(saved.currentLng, 125.4);
     expect(service.lastSnapshot!.preferencesConfirmed, isFalse);
     expect(
-      find.text('Preferences saved. Profile remains unconfirmed.'),
+      find.text('Profile saved. Preferences remain unconfirmed.'),
       findsOneWidget,
     );
   });
@@ -256,7 +307,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.text('Preferences saved. Profile remains unconfirmed.'),
+      find.text('Profile saved. Preferences remain unconfirmed.'),
       findsNothing,
     );
   });
@@ -324,14 +375,17 @@ class _FakeProfileService extends TouristPlanningProfileService {
   TouristPlanningProfileSnapshot? initial;
   TouristPlanningProfileServiceException? fetchError;
   Object? updateError;
+  Object? confirmationError;
   int createCalls = 0;
   int updateCalls = 0;
+  int confirmationCalls = 0;
   TouristPlanningProfile? updatedProfile;
   TouristPlanningProfileSnapshot? lastSnapshot;
 
   @override
   Future<TouristPlanningProfileSnapshot?> fetchCurrent() async {
     if (fetchError != null) throw fetchError!;
+    lastSnapshot = initial;
     return initial;
   }
 
@@ -354,9 +408,42 @@ class _FakeProfileService extends TouristPlanningProfileService {
       throw TouristPlanningProfileValidationException(validation.errors);
     }
     updatedProfile = profile;
+    final confirmed = initial?.preferencesConfirmed ?? false;
     lastSnapshot = TouristPlanningProfileSnapshot(
       profile: profile,
-      preferencesConfirmed: false,
+      preferencesConfirmed: confirmed,
+      preferencesConfirmedAt: initial?.preferencesConfirmedAt,
+    );
+    return lastSnapshot!;
+  }
+
+  @override
+  Future<TouristPlanningProfileSnapshot> confirmNoCategoryPreferences() async {
+    confirmationCalls++;
+    if (confirmationError != null) throw confirmationError!;
+    final current = initial!.profile;
+    updatedProfile = TouristPlanningProfile(
+      id: current.id,
+      userId: current.userId,
+      budgetMin: current.budgetMin,
+      budgetMax: current.budgetMax,
+      availableHoursPerDay: current.availableHoursPerDay,
+      tripDurationDays: current.tripDurationDays,
+      preferredCategories: const <String>[],
+      currentLat: current.currentLat,
+      currentLng: current.currentLng,
+      travelMode: current.travelMode,
+      createdAt: current.createdAt,
+      numberOfTourists: current.numberOfTourists,
+      childrenCount: current.childrenCount,
+      eldersCount: current.eldersCount,
+      preferencesConfirmed: true,
+      preferencesConfirmedAt: DateTime.parse('2026-11-29T09:00:00Z'),
+    );
+    lastSnapshot = TouristPlanningProfileSnapshot(
+      profile: updatedProfile!,
+      preferencesConfirmed: true,
+      preferencesConfirmedAt: updatedProfile!.preferencesConfirmedAt,
     );
     return lastSnapshot!;
   }

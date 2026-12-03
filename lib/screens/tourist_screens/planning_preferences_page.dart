@@ -181,9 +181,8 @@ class _PlanningPreferencesPageState extends State<PlanningPreferencesPage> {
           'Group: ${candidate.numberOfTourists?.toString() ?? 'not set'} '
           'total; ${_derivedAdults?.toString() ?? 'adults not derivable'} adults\n\n'
           'Budget basis, category selection, and separate trip origin are not '
-          'available in the current schema/reference data. The database also '
-          'cannot persist a confirmation timestamp, so this profile will '
-          'remain unconfirmed after saving.',
+          'available in the current schema/reference data. Saving this form '
+          'does not confirm interest or no-preference status.',
         ),
         actions: [
           TextButton(
@@ -193,7 +192,7 @@ class _PlanningPreferencesPageState extends State<PlanningPreferencesPage> {
           FilledButton(
             key: const Key('confirm_save_preferences'),
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Confirm and save'),
+            child: const Text('Save without confirming'),
           ),
         ],
       ),
@@ -217,8 +216,58 @@ class _PlanningPreferencesPageState extends State<PlanningPreferencesPage> {
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Preferences saved. Profile remains unconfirmed.'),
+          content: Text('Profile saved. Preferences remain unconfirmed.'),
         ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saveError = _errorMessage(error);
+        _saving = false;
+      });
+    }
+  }
+
+  Future<void> _confirmNoPreferences() async {
+    if (_snapshot == null) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Confirm no preference'),
+        content: const Text(
+          'This explicitly confirms that you have no destination category '
+          'preferences. Saving this choice will replace existing preference '
+          'categories with an empty array.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Keep editing'),
+          ),
+          FilledButton(
+            key: const Key('confirm_no_preferences_action'),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Confirm no preferences'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
+    try {
+      final updated = await widget.service.confirmNoCategoryPreferences();
+      if (!mounted) return;
+      setState(() {
+        _snapshot = updated;
+        _saving = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No preferences confirmed and saved.')),
       );
     } catch (error) {
       if (!mounted) return;
@@ -244,6 +293,9 @@ class _PlanningPreferencesPageState extends State<PlanningPreferencesPage> {
     }
     if (error is TouristPlanningProfileStorageException) {
       return '${error.message} Your last saved profile is unchanged.';
+    }
+    if (error is TouristPlanningProfileConfirmationUnverifiedException) {
+      return error.message;
     }
     return 'Could not load or save planning preferences. Please try again.';
   }
@@ -366,7 +418,8 @@ class _PlanningPreferencesPageState extends State<PlanningPreferencesPage> {
                   title: Text('Preferences are unconfirmed'),
                   subtitle: Text(
                     'Saved values and database defaults are not confirmation. '
-                    'Persistent confirmation is unavailable in the current schema.',
+                    'Selected-category confirmation is unavailable. You may '
+                    'explicitly confirm no preferences if that is your choice.',
                   ),
                 ),
               ),
@@ -443,6 +496,13 @@ class _PlanningPreferencesPageState extends State<PlanningPreferencesPage> {
                     'Saved category identifiers (unverified): ${profile.preferredCategories!.join(', ')}',
                   ),
                 ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                key: const Key('confirm_no_preferences'),
+                onPressed: _saving ? null : _confirmNoPreferences,
+                icon: const Icon(Icons.check_circle_outline),
+                label: const Text('Confirm no preferences'),
+              ),
               const SizedBox(height: 20),
               Text(
                 'Trip starting point',

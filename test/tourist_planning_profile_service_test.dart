@@ -95,6 +95,105 @@ void main() {
     );
   });
 
+  test('missing or malformed confirmation fields deserialize unconfirmed', () {
+    final missing = _profileJson()
+      ..remove('preferences_confirmed')
+      ..remove('preferences_confirmed_at');
+    expect(
+      TouristPlanningProfile.fromJson(missing).preferencesConfirmed,
+      isFalse,
+    );
+    expect(
+      TouristPlanningProfile.fromJson(missing).preferencesConfirmedAt,
+      isNull,
+    );
+
+    final malformed = _profileJson(
+      preferencesConfirmed: true,
+      preferencesConfirmedAt: 'not-a-timestamp',
+    );
+    final profile = TouristPlanningProfile.fromJson(malformed);
+    expect(profile.preferencesConfirmed, isFalse);
+    expect(profile.preferencesConfirmedAt, isNull);
+
+    final inconsistent = _profileJson(
+      preferencesConfirmed: false,
+      preferencesConfirmedAt: '2026-11-29T09:00:00Z',
+    );
+    expect(
+      TouristPlanningProfile.fromJson(inconsistent).preferencesConfirmed,
+      isFalse,
+    );
+  });
+
+  test(
+    'null and empty arrays remain unconfirmed unless explicitly confirmed',
+    () {
+      final nullArray = _profileJson(
+        preferencesConfirmed: false,
+        preferencesConfirmedAt: null,
+      );
+      nullArray['preferred_categories'] = null;
+      expect(
+        TouristPlanningProfile.fromJson(nullArray).preferencesConfirmed,
+        isFalse,
+      );
+
+      final nullArrayWithConfirmationFields = _profileJson(
+        preferredCategories: null,
+        preferencesConfirmed: true,
+        preferencesConfirmedAt: '2026-11-29T09:00:00Z',
+      );
+      expect(
+        TouristPlanningProfile.fromJson(
+          nullArrayWithConfirmationFields,
+        ).preferencesConfirmed,
+        isFalse,
+      );
+
+      final emptyUnconfirmed = _profileJson(
+        preferencesConfirmed: false,
+        preferencesConfirmedAt: null,
+      );
+      expect(
+        TouristPlanningProfile.fromJson(emptyUnconfirmed).preferencesConfirmed,
+        isFalse,
+      );
+
+      final confirmedEmpty = _profileJson(
+        preferencesConfirmed: true,
+        preferencesConfirmedAt: '2026-11-29T09:00:00Z',
+      );
+      final confirmed = TouristPlanningProfile.fromJson(confirmedEmpty);
+      expect(confirmed.preferencesConfirmed, isTrue);
+      expect(confirmed.preferencesConfirmedAt, DateTime.utc(2026, 11, 29, 9));
+
+      final selectedButUnconfirmed = TouristPlanningProfile.fromJson(
+        _profileJson(
+          preferredCategories: <String>['unverified-category'],
+          preferencesConfirmed: true,
+          preferencesConfirmedAt: '2026-11-29T09:00:00Z',
+        ),
+      );
+      expect(selectedButUnconfirmed.preferencesConfirmed, isFalse);
+      expect(selectedButUnconfirmed.preferencesConfirmedAt, isNull);
+    },
+  );
+
+  test(
+    'editable profile serialization omits server-controlled confirmation',
+    () {
+      final profile = TouristPlanningProfile.fromJson(
+        _profileJson(
+          preferencesConfirmed: true,
+          preferencesConfirmedAt: '2026-11-29T09:00:00Z',
+        ),
+      );
+      expect(profile.toJson().containsKey('preferences_confirmed'), isFalse);
+      expect(profile.toJson().containsKey('preferences_confirmed_at'), isFalse);
+    },
+  );
+
   test(
     'fetch returns null for an empty result, not for request errors',
     () async {
@@ -165,7 +264,13 @@ void main() {
   test(
     'update writes editable fields through the authenticated owner filter',
     () async {
-      httpClient.handler = (_) async => _Reply(200, _profileJson());
+      httpClient.handler = (_) async => _Reply(
+        200,
+        _profileJson(
+          preferencesConfirmed: true,
+          preferencesConfirmedAt: '2026-11-29T09:00:00Z',
+        ),
+      );
 
       final snapshot = await service.updateCurrent(
         _profile(),
@@ -173,7 +278,7 @@ void main() {
       );
 
       expect(snapshot.profile.userId, _userId);
-      expect(snapshot.preferencesConfirmed, isFalse);
+      expect(snapshot.preferencesConfirmed, isTrue);
       final request = httpClient.requests.single;
       expect(request.method, 'PATCH');
       expect(request.url.path, '/rest/v1/tourist_details');
@@ -182,8 +287,128 @@ void main() {
       expect(body['budget_min'], 0.0);
       expect(body['budget_max'], 5000.0);
       expect(body.containsKey('travel_mode'), isFalse);
+      expect(body.containsKey('preferences_confirmed'), isFalse);
+      expect(body.containsKey('preferences_confirmed_at'), isFalse);
       expect(body.containsKey('user_id'), isFalse);
       expect(body.containsKey('id'), isFalse);
+    },
+  );
+
+  test(
+    'explicit no-preference confirmation invokes zero-argument RPC then reloads',
+    () async {
+      httpClient.handler = (request) async {
+        if (request.url.path ==
+            '/rest/v1/rpc/confirm_no_category_preferences') {
+          return _Reply(204, null);
+        }
+        if (request.method == 'GET') {
+          return _Reply(200, [
+            _profileJson(
+              preferredCategories: <String>[],
+              preferencesConfirmed: true,
+              preferencesConfirmedAt: '2026-11-29T09:00:00Z',
+            ),
+          ]);
+        }
+        throw StateError('Unexpected confirmation request.');
+      };
+
+      final snapshot = await service.confirmNoCategoryPreferences();
+
+      expect(snapshot.preferencesConfirmed, isTrue);
+      expect(snapshot.profile.preferredCategories, isEmpty);
+      expect(
+        snapshot.preferencesConfirmedAt,
+        DateTime.parse('2026-11-29T09:00:00Z'),
+      );
+      expect(httpClient.requests, hasLength(2));
+      final rpc = httpClient.requests.first;
+      expect(rpc.method, 'POST');
+      expect(rpc.url.path, '/rest/v1/rpc/confirm_no_category_preferences');
+      // Supabase/PostgREST serializes the zero-argument RPC body as JSON null.
+      // Empty-object and omitted-body transports are also valid zero-arg forms.
+      expect(rpc.body.trim(), anyOf(isEmpty, 'null', '{}'));
+      expect(rpc.body, isNot(contains(_userId)));
+      expect(rpc.body, isNot(contains('preferred_categories')));
+      expect(httpClient.requests.last.method, 'GET');
+      expect(httpClient.requests.last.url.path, '/rest/v1/tourist_details');
+    },
+  );
+
+  test(
+    'failed confirmation RPC does not reload or return a confirmed snapshot',
+    () async {
+      httpClient.handler = (_) async => _Reply(403, {
+        'code': '42501',
+        'message': 'permission denied',
+        'details': null,
+        'hint': null,
+      });
+
+      await expectLater(
+        service.confirmNoCategoryPreferences(),
+        throwsA(isA<TouristPlanningProfileStorageException>()),
+      );
+      expect(httpClient.requests, hasLength(1));
+      expect(
+        httpClient.requests.single.url.path,
+        '/rest/v1/rpc/confirm_no_category_preferences',
+      );
+    },
+  );
+
+  test(
+    'successful confirmation with failed reload is reported as unverified',
+    () async {
+      httpClient.handler = (request) async {
+        if (request.url.path ==
+            '/rest/v1/rpc/confirm_no_category_preferences') {
+          return _Reply(204, null);
+        }
+        if (request.method == 'GET') return _Reply(503, {'message': 'offline'});
+        throw StateError('Unexpected confirmation request.');
+      };
+
+      await expectLater(
+        service.confirmNoCategoryPreferences(),
+        throwsA(
+          isA<TouristPlanningProfileConfirmationUnverifiedException>().having(
+            (error) => error.message,
+            'message',
+            allOf(
+              contains('Confirmation may have been saved'),
+              isNot(contains('was not saved')),
+              isNot(contains('last saved profile is unchanged')),
+            ),
+          ),
+        ),
+      );
+      expect(httpClient.requests, hasLength(greaterThanOrEqualTo(2)));
+      expect(httpClient.requests.first.method, 'POST');
+      expect(httpClient.requests.last.method, 'GET');
+      expect(
+        httpClient.requests.skip(1).every((request) => request.method == 'GET'),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'empty preference array without persisted confirmation is rejected',
+    () async {
+      httpClient.handler = (request) async {
+        if (request.url.path ==
+            '/rest/v1/rpc/confirm_no_category_preferences') {
+          return _Reply(204, null);
+        }
+        return _Reply(200, [_profileJson(preferredCategories: <String>[])]);
+      };
+
+      await expectLater(
+        service.confirmNoCategoryPreferences(),
+        throwsA(isA<TouristPlanningProfileConfirmationUnverifiedException>()),
+      );
     },
   );
 
@@ -305,6 +530,25 @@ void main() {
     expect(httpClient.requests, isEmpty);
   });
 
+  test('unauthenticated no-preference confirmation sends no RPC', () async {
+    final unauthenticatedClient = SupabaseClient(
+      'http://127.0.0.1:54321',
+      'test-anon-key',
+      httpClient: httpClient,
+      authOptions: const AuthClientOptions(autoRefreshToken: false),
+    );
+    addTearDown(unauthenticatedClient.dispose);
+    final unauthenticatedService = TouristPlanningProfileService(
+      client: unauthenticatedClient,
+    );
+
+    await expectLater(
+      unauthenticatedService.confirmNoCategoryPreferences(),
+      throwsA(isA<TouristPlanningProfileAuthenticationException>()),
+    );
+    expect(httpClient.requests, isEmpty);
+  });
+
   test(
     'RLS or permission errors propagate instead of becoming no profile',
     () async {
@@ -353,6 +597,9 @@ TouristPlanningProfile _profile({String userId = _userId}) =>
 Map<String, dynamic> _profileJson({
   String userId = _userId,
   Object? travelMode = 'walking',
+  Object? preferredCategories = const <String>[],
+  bool preferencesConfirmed = false,
+  Object? preferencesConfirmedAt,
 }) => {
   'id': _profileId,
   'user_id': userId,
@@ -360,7 +607,7 @@ Map<String, dynamic> _profileJson({
   'budget_max': 5000,
   'available_hours_per_day': 9,
   'trip_duration_days': 1,
-  'preferred_categories': <String>[],
+  'preferred_categories': preferredCategories,
   'current_lat': null,
   'current_lng': null,
   'travel_mode': travelMode,
@@ -368,6 +615,8 @@ Map<String, dynamic> _profileJson({
   'number_of_tourists': 1,
   'children_count': 0,
   'elders_count': 0,
+  'preferences_confirmed': preferencesConfirmed,
+  'preferences_confirmed_at': preferencesConfirmedAt,
 };
 
 Map<String, dynamic> _userJson() => {
@@ -394,7 +643,7 @@ String _testJwt() {
 
 class _Reply {
   final int statusCode;
-  final Object body;
+  final Object? body;
 
   const _Reply(this.statusCode, this.body);
 }
@@ -417,8 +666,11 @@ class _MockHttpClient extends http.BaseClient {
       ..bodyBytes = bytes;
     requests.add(request);
     final reply = await handler(request);
+    final responseBody = reply.statusCode == 204 || reply.body == null
+        ? const Stream<List<int>>.empty()
+        : Stream.value(utf8.encode(jsonEncode(reply.body)));
     return http.StreamedResponse(
-      Stream.value(utf8.encode(jsonEncode(reply.body))),
+      responseBody,
       reply.statusCode,
       headers: const {'content-type': 'application/json; charset=utf-8'},
       request: request,

@@ -1,8 +1,10 @@
 /// Planning preferences stored in `public.tourist_details`.
 ///
 /// Database defaults are represented as stored values, not as evidence that a
-/// tourist selected or confirmed them. The service currently treats profiles
-/// as unconfirmed because the deployed contract has no confirmation field.
+/// tourist selected or confirmed them. No-preference confirmation requires an
+/// explicit true/timestamp pair and a persisted empty category array. It is
+/// never emitted by editable-profile serialization; only the server operation
+/// may set it.
 class TouristPlanningProfile {
   final String id;
   final String userId;
@@ -14,8 +16,7 @@ class TouristPlanningProfile {
   final double? currentLat;
   final double? currentLng;
 
-  /// The locally represented profile preference. This is intentionally
-  /// nullable even while the remote column remains non-nullable.
+  /// The profile preference is locally nullable for forward compatibility.
   ///
   /// Nonempty values are kept exactly as read so legacy aliases and unknown
   /// historical identifiers can be displayed and preserved without loss.
@@ -24,6 +25,8 @@ class TouristPlanningProfile {
   final int? numberOfTourists;
   final int? childrenCount;
   final int? eldersCount;
+  final bool preferencesConfirmed;
+  final DateTime? preferencesConfirmedAt;
 
   TouristPlanningProfile({
     required this.id,
@@ -40,6 +43,8 @@ class TouristPlanningProfile {
     required this.numberOfTourists,
     required this.childrenCount,
     required this.eldersCount,
+    this.preferencesConfirmed = false,
+    this.preferencesConfirmedAt,
   }) : preferredCategories = preferredCategories == null
            ? null
            : List.unmodifiable(preferredCategories);
@@ -57,6 +62,19 @@ class TouristPlanningProfile {
       categories = rawCategories.cast<String>();
     }
 
+    final confirmationRaw = json['preferences_confirmed'];
+    final confirmed = confirmationRaw is bool && confirmationRaw;
+    final timestampRaw = json['preferences_confirmed_at'];
+    DateTime? confirmationTimestamp;
+    if (confirmed && timestampRaw is String) {
+      confirmationTimestamp = DateTime.tryParse(timestampRaw);
+    }
+    final validConfirmation =
+        confirmed &&
+        confirmationTimestamp != null &&
+        categories != null &&
+        categories.isEmpty;
+
     return TouristPlanningProfile(
       id: _requiredString(json, 'id'),
       userId: _requiredString(json, 'user_id'),
@@ -72,6 +90,8 @@ class TouristPlanningProfile {
       numberOfTourists: _nullableInt(json, 'number_of_tourists'),
       childrenCount: _nullableInt(json, 'children_count'),
       eldersCount: _nullableInt(json, 'elders_count'),
+      preferencesConfirmed: validConfirmation,
+      preferencesConfirmedAt: validConfirmation ? confirmationTimestamp : null,
     );
   }
 

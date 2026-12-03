@@ -115,6 +115,9 @@ class ManualSelectionDraftBuilder {
       updatedAt: timestamp,
       trip: trip,
       stops: stops,
+      selectedCircuits: existingDraft.selectedCircuits,
+      preBookedReservations: existingDraft.preBookedReservations,
+      carsRunReference: existingDraft.carsRunReference,
     );
   }
 }

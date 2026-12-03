@@ -45,7 +45,12 @@ void main() {
 
     expect(find.byKey(const Key('planning_profile_missing')), findsOneWidget);
     expect(find.byType(CarsRecommendationReviewPage), findsNothing);
-    await tester.tap(find.byKey(const Key('generate_cars_recommendations')));
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('generate_cars_recommendations')),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await _tapGenerate(tester);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('cars_provider_unavailable')), findsOneWidget);
     expect(
@@ -83,12 +88,17 @@ void main() {
       find.textContaining('No category preference selected.'),
       findsOneWidget,
     );
-    await tester.tap(find.byKey(const Key('generate_cars_recommendations')));
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('generate_cars_recommendations')),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await _tapGenerate(tester);
     await tester.pumpAndSettle();
 
     expect(find.byType(CarsRecommendationReviewPage), findsOneWidget);
     expect(find.textContaining('Starting point:'), findsOneWidget);
-    expect(find.textContaining('CARS score 66.67'), findsOneWidget);
+    expect(find.textContaining('CARS score 66.67%'), findsOneWidget);
     final evidenceFinder = find.byKey(
       const Key('cars_evidence_$_destinationId'),
     );
@@ -110,10 +120,22 @@ void main() {
       findsOneWidget,
     );
 
-    await tester.tap(find.byKey(const Key('cars_select_$_destinationId')));
-    await tester.pump();
+    final selectionTileFinder = find.byKey(
+      const Key('cars_select_$_destinationId'),
+    );
+    final selectionCheckboxFinder = find.descendant(
+      of: selectionTileFinder,
+      matching: find.byType(Checkbox),
+    );
+    expect(selectionCheckboxFinder, findsOneWidget);
+    await tester.ensureVisible(selectionCheckboxFinder);
+    await tester.pumpAndSettle();
+    await tester.tap(selectionCheckboxFinder);
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckboxListTile>(selectionTileFinder).value, isTrue);
     await tester.drag(find.byType(ListView).last, const Offset(0, -500));
     await tester.pumpAndSettle();
+    expect(find.byKey(const Key('cars_day_$_destinationId')), findsOneWidget);
     await tester.ensureVisible(
       find.byKey(const Key('cars_day_$_destinationId')),
     );
@@ -148,7 +170,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const Key('generate_cars_recommendations')));
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('generate_cars_recommendations')),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await _tapGenerate(tester);
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('cars_provider_unavailable')), findsOneWidget);
@@ -184,7 +211,7 @@ void main() {
     expect(find.text('Saved preferences are unconfirmed'), findsOneWidget);
     expect(find.textContaining('will not be sent to CARS'), findsOneWidget);
     expect(provider.calls, 0);
-    await tester.tap(find.byKey(const Key('generate_cars_recommendations')));
+    await _tapGenerate(tester);
     await tester.pumpAndSettle();
 
     expect(identical(received, trip), isTrue);
@@ -212,7 +239,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('generate_cars_recommendations')));
+      await _tapGenerate(tester);
       await tester.pumpAndSettle();
 
       expect(received, isNotNull);
@@ -296,7 +323,7 @@ void main() {
         findsOneWidget,
       );
       expect(provider.calls, 0);
-      await tester.tap(find.byKey(const Key('generate_cars_recommendations')));
+      await _tapGenerate(tester);
       await tester.pumpAndSettle();
       expect(identical(received, trip), isTrue);
     },
@@ -315,7 +342,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('generate_cars_recommendations')));
+    await _tapGenerate(tester);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('cars_provider_empty')), findsOneWidget);
 
@@ -330,7 +357,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('generate_cars_recommendations')));
+    await _tapGenerate(tester);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('cars_provider_unavailable')), findsOneWidget);
     expect(find.textContaining('source offline'), findsOneWidget);
@@ -349,7 +376,7 @@ void main() {
     );
     await tester.pump();
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('generate_cars_recommendations')));
+    await _tapGenerate(tester);
     await tester.pump();
     expect(
       find.text('Checking available CARS recommendation data…'),
@@ -361,6 +388,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('not configured'), findsOneWidget);
   });
+}
+
+Future<void> _tapGenerate(WidgetTester tester) async {
+  final finder = find.byKey(const Key('generate_cars_recommendations'));
+  await tester.scrollUntilVisible(
+    finder,
+    150,
+    scrollable: find.byType(Scrollable).first,
+  );
+  await tester.tap(finder);
 }
 
 class _ProfileService extends TouristPlanningProfileService {
@@ -466,26 +503,26 @@ CarsRecommendationPackage _package({bool empty = false}) {
     );
   }
   const scores = <CarsCriterion, double>{
-    CarsCriterion.interestActivityMatch: 70,
-    CarsCriterion.publicDestinationRating: 80,
-    CarsCriterion.weatherSuitability: 60,
-    CarsCriterion.budgetCompatibility: 50,
-    CarsCriterion.travelDistanceSuitability: 75,
-    CarsCriterion.availableTravelTimeCompatibility: 65,
+    CarsCriterion.interestActivityMatch: 0.70,
+    CarsCriterion.publicDestinationRating: 0.80,
+    CarsCriterion.weatherSuitability: 0.60,
+    CarsCriterion.budgetCompatibility: 0.50,
+    CarsCriterion.travelDistanceSuitability: 0.75,
+    CarsCriterion.availableTravelTimeCompatibility: 0.65,
   };
   final result = CarsCandidateResult(
     destinationId: _destinationId,
     destinationName: 'Verified Beach',
     outcome: CarsCandidateOutcome.ranked,
-    recommendationScore: 66.67,
+    recommendationScore: 0.6667,
     criterionScores: scores,
     weightedContributions: const {
-      CarsCriterion.interestActivityMatch: 11.67,
-      CarsCriterion.publicDestinationRating: 13.33,
-      CarsCriterion.weatherSuitability: 10,
-      CarsCriterion.budgetCompatibility: 8.33,
-      CarsCriterion.travelDistanceSuitability: 12.5,
-      CarsCriterion.availableTravelTimeCompatibility: 10.83,
+      CarsCriterion.interestActivityMatch: 0.1167,
+      CarsCriterion.publicDestinationRating: 0.1333,
+      CarsCriterion.weatherSuitability: 0.10,
+      CarsCriterion.budgetCompatibility: 0.0833,
+      CarsCriterion.travelDistanceSuitability: 0.125,
+      CarsCriterion.availableTravelTimeCompatibility: 0.1083,
     },
     eligibility: CarsEligibilityResult(isEligible: true, reasons: const []),
     missingCriteria: const [],

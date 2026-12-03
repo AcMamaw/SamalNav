@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../../models/itinerary_draft.dart';
+import '../../models/destination_record.dart';
+import '../../models/pre_booked_reservation.dart';
 import '../../services/cars_recommendation_provider.dart';
 import '../../services/tourist_planning_profile_service.dart';
 import '../../services/tourist_planning_profile_trip_adapter.dart';
 import 'cars_recommendation_review_page.dart';
 import 'planning_preferences_page.dart';
+import 'pre_booked_reservations_page.dart';
 
 /// Application entry boundary for system-generated planning.
 ///
@@ -15,12 +18,14 @@ class SystemGeneratedPlanningPage extends StatefulWidget {
   final TripConfiguration trip;
   final CarsRecommendationProvider provider;
   final TouristPlanningProfileService? profileService;
+  final List<DestinationRecord> destinations;
 
   const SystemGeneratedPlanningPage({
     super.key,
     required this.trip,
     this.provider = const UnavailableCarsRecommendationProvider(),
     this.profileService,
+    this.destinations = const [],
   });
 
   @override
@@ -38,6 +43,22 @@ class _SystemGeneratedPlanningPageState
   bool _empty = false;
   bool _hasStartedRecommendations = false;
   TripConfiguration? _recommendationTrip;
+  List<PreBookedReservation> _preBookedReservations = const [];
+
+  Future<void> _manageReservations() async {
+    final updated = await Navigator.of(context)
+        .push<List<PreBookedReservation>>(
+          MaterialPageRoute(
+            builder: (_) => PreBookedReservationsPage(
+              reservations: _preBookedReservations,
+              destinations: widget.destinations,
+            ),
+          ),
+        );
+    if (mounted && updated != null) {
+      setState(() => _preBookedReservations = updated);
+    }
+  }
 
   @override
   void initState() {
@@ -112,6 +133,11 @@ class _SystemGeneratedPlanningPageState
             assessmentInputs: package.assessmentInputs,
             trip: trip,
             carsRunReference: package.runReference,
+            preBookedReservations: _preBookedReservations,
+            destinationsForReservations: widget.destinations,
+            onReservationsChanged: (reservations) {
+              setState(() => _preBookedReservations = reservations);
+            },
           ),
         ),
       );
@@ -132,7 +158,17 @@ class _SystemGeneratedPlanningPageState
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('System-generated planning')),
+    appBar: AppBar(
+      title: const Text('System-generated planning'),
+      actions: [
+        IconButton(
+          key: const Key('manage_system_prebooked'),
+          tooltip: 'Pre-Booked arrangements (optional)',
+          onPressed: _manageReservations,
+          icon: const Icon(Icons.event_note),
+        ),
+      ],
+    ),
     body: SafeArea(
       child: ListView(
         padding: const EdgeInsets.all(20),

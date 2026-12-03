@@ -1,9 +1,11 @@
 import 'dart:convert';
 
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/destination_record.dart';
 import '../models/itinerary_draft.dart';
+import '../models/pre_booked_reservation.dart';
 import '../models/price_info.dart';
 
 /// Stores editable, unoptimized itinerary drafts on this device only.
@@ -16,27 +18,56 @@ class LocalItineraryDraftStore {
   static const String _keyPrefix = 'draft:';
 
   final Box<String> _box;
+  final String? _ownerId;
 
-  LocalItineraryDraftStore({required Box<String> box}) : _box = box;
+  LocalItineraryDraftStore({required Box<String> box, String? ownerId})
+    : _box = box,
+      _ownerId = ownerId;
 
   static Future<LocalItineraryDraftStore> open() async =>
-      LocalItineraryDraftStore(box: await Hive.openBox<String>(boxName));
+      LocalItineraryDraftStore(
+        box: await Hive.openBox<String>(boxName),
+        ownerId: Supabase.instance.client.auth.currentUser?.id,
+      );
 
   Future<void> saveDraft(ItineraryDraft draft, {DateTime? savedAt}) async {
-    if (draft.method != PlanningMethod.manualSelection ||
-        draft.stage != DraftStage.draftReview ||
-        draft.optimizationResult != null) {
+    final supportedStage = switch (draft.method) {
+      PlanningMethod.manualSelection ||
+      PlanningMethod.circuitBased => draft.stage == DraftStage.draftReview,
+      PlanningMethod.systemGenerated =>
+        draft.stage == DraftStage.recommendationReview ||
+            draft.stage == DraftStage.draftReview,
+    };
+    if (!supportedStage || draft.optimizationResult != null) {
       throw StateError(
-        'Only unoptimized manual-selection drafts in review can be saved locally.',
+        'Only editable, unoptimized drafts in review can be saved locally.',
       );
     }
     if (draft.id.isEmpty) {
       throw ArgumentError.value(draft.id, 'draft.id', 'Must not be empty.');
     }
+    if (draft.preBookedReservations.isNotEmpty &&
+        (_ownerId?.trim().isEmpty ?? true)) {
+      throw StateError(
+        'Saving private Pre-Booked information requires an authenticated tourist owner.',
+      );
+    }
+
+    final existingRaw = _box.get('$_keyPrefix${draft.id}');
+    if (existingRaw != null) {
+      final existingRecord = _readRecord(existingRaw);
+      final existingOwner = existingRecord['ownerId'] as String?;
+      if (existingOwner != null && existingOwner != _ownerId) {
+        throw StateError(
+          'This local draft belongs to another tourist account.',
+        );
+      }
+    }
 
     final record = <String, Object?>{
       'formatVersion': formatVersion,
       'storageState': 'localDraft',
+      'ownerId': _ownerId,
       'savedAt': (savedAt ?? DateTime.now()).toUtc().toIso8601String(),
       'draft': _draftToJson(draft),
     };
@@ -49,6 +80,7 @@ class LocalItineraryDraftStore {
       (key) => key.startsWith(_keyPrefix),
     )) {
       final record = _readRecord(_box.get(key)!);
+      if (!_isOwnedByCurrentUser(record)) continue;
       drafts.add(_draftFromJson(_asMap(record['draft'], 'draft')));
     }
     drafts.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
@@ -59,7 +91,19 @@ class LocalItineraryDraftStore {
     final raw = _box.get('$_keyPrefix$draftId');
     if (raw == null) return null;
     final record = _readRecord(raw);
+    if (!_isOwnedByCurrentUser(record)) return null;
     return _draftFromJson(_asMap(record['draft'], 'draft'));
+  }
+
+  bool _isOwnedByCurrentUser(Map<String, dynamic> record) {
+    final ownerId = record['ownerId'];
+    if (ownerId == null) return true; // Backward-compatible legacy record.
+    if (ownerId is! String) {
+      throw const FormatException(
+        'Local draft ownerId must be a string or null.',
+      );
+    }
+    return _ownerId != null && ownerId == _ownerId;
   }
 
   Map<String, dynamic> _readRecord(String raw) {
@@ -95,6 +139,9 @@ class LocalItineraryDraftStore {
         )
         .toList(),
     'carsRunReference': draft.carsRunReference?.id,
+    'preBookedReservations': draft.preBookedReservations
+        .map(_reservationToJson)
+        .toList(),
   };
 
   static ItineraryDraft _draftFromJson(Map<String, dynamic> json) {
@@ -129,6 +176,145 @@ class LocalItineraryDraftStore {
           : CarsRunReference(
               _requiredString(json['carsRunReference'], 'carsRunReference'),
             ),
+      preBookedReservations: json['preBookedReservations'] == null
+          ? const <PreBookedReservation>[]
+          : _asList(json['preBookedReservations'], 'preBookedReservations')
+                .map(
+                  (item) => _reservationFromJson(_asMap(item, 'reservation')),
+                )
+                .toList(),
+    );
+  }
+
+  static Map<String, Object?> _reservationToJson(
+    PreBookedReservation reservation,
+  ) => {
+    'id': reservation.id,
+    'type': reservation.type.name,
+    'nameSnapshot': reservation.nameSnapshot,
+    'otherDescription': reservation.otherDescription,
+    'establishmentId': reservation.establishmentId,
+    'destinationId': reservation.destinationId,
+    'locationSnapshot': reservation.locationSnapshot,
+    'latitude': reservation.latitude,
+    'longitude': reservation.longitude,
+    'locationSource': reservation.locationSource.name,
+    'appointmentTime': reservation.appointmentTime == null
+        ? null
+        : {
+            'startsAt': reservation.appointmentTime!.startsAt
+                .toUtc()
+                .toIso8601String(),
+            'suppliedAs': reservation.appointmentTime!.suppliedAs.name,
+            'suppliedEndsAt': reservation.appointmentTime!.suppliedEndsAt
+                ?.toUtc()
+                .toIso8601String(),
+            'suppliedDurationSeconds':
+                reservation.appointmentTime!.suppliedDurationSeconds,
+            'timeZone': reservationScheduleTimeZone,
+          },
+    'accommodationStay': reservation.accommodationStay == null
+        ? null
+        : {
+            'checkInDate': reservation.accommodationStay!.checkInDate
+                .toIso8601String(),
+            'checkOutDate': reservation.accommodationStay!.checkOutDate
+                .toIso8601String(),
+            'checkInTime': reservation.accommodationStay!.checkInTime,
+            'checkOutTime': reservation.accommodationStay!.checkOutTime,
+            'overnightLocationSnapshot':
+                reservation.accommodationStay!.overnightLocationSnapshot,
+            'timeZone': reservationScheduleTimeZone,
+          },
+    'notes': reservation.notes,
+    'verificationLabel': reservationVerificationLabel,
+    'createdAt': reservation.createdAt.toUtc().toIso8601String(),
+    'updatedAt': reservation.updatedAt.toUtc().toIso8601String(),
+  };
+
+  static PreBookedReservation _reservationFromJson(Map<String, dynamic> json) {
+    if (json['verificationLabel'] != null &&
+        json['verificationLabel'] != reservationVerificationLabel) {
+      throw const FormatException('Unsupported Pre-Booked verification label.');
+    }
+    final appointmentJson = json['appointmentTime'] == null
+        ? null
+        : _asMap(json['appointmentTime'], 'reservation.appointmentTime');
+    final stayJson = json['accommodationStay'] == null
+        ? null
+        : _asMap(json['accommodationStay'], 'reservation.accommodationStay');
+    if (appointmentJson != null &&
+        appointmentJson['timeZone'] != reservationScheduleTimeZone) {
+      throw const FormatException(
+        'Unsupported appointment schedule time zone.',
+      );
+    }
+    if (stayJson != null &&
+        stayJson['timeZone'] != reservationScheduleTimeZone) {
+      throw const FormatException('Unsupported accommodation time zone.');
+    }
+    return PreBookedReservation(
+      id: _requiredString(json['id'], 'reservation.id'),
+      type: _enumByName(
+        PreBookedReservationType.values,
+        json['type'],
+        'reservation.type',
+      ),
+      nameSnapshot: _requiredString(
+        json['nameSnapshot'],
+        'reservation.nameSnapshot',
+      ),
+      otherDescription: json['otherDescription'] as String?,
+      establishmentId: json['establishmentId'] as String?,
+      destinationId: json['destinationId'] as String?,
+      locationSnapshot: json['locationSnapshot'] as String?,
+      latitude: _nullableDouble(json['latitude'], 'reservation.latitude'),
+      longitude: _nullableDouble(json['longitude'], 'reservation.longitude'),
+      locationSource: _enumByName(
+        ReservationLocationSource.values,
+        json['locationSource'],
+        'reservation.locationSource',
+      ),
+      appointmentTime: appointmentJson == null
+          ? null
+          : ReservationAppointmentTime(
+              startsAt: _awareDateTime(
+                appointmentJson['startsAt'],
+                'reservation.startsAt',
+              ),
+              suppliedAs: _enumByName(
+                AppointmentTimeInputKind.values,
+                appointmentJson['suppliedAs'],
+                'reservation.suppliedAs',
+              ),
+              suppliedEndsAt: appointmentJson['suppliedEndsAt'] == null
+                  ? null
+                  : _awareDateTime(
+                      appointmentJson['suppliedEndsAt'],
+                      'reservation.suppliedEndsAt',
+                    ),
+              suppliedDurationSeconds: _nullableInt(
+                appointmentJson['suppliedDurationSeconds'],
+                'reservation.suppliedDurationSeconds',
+              ),
+            ),
+      accommodationStay: stayJson == null
+          ? null
+          : ReservationAccommodationStay(
+              checkInDate: ReservationLocalDate.parse(
+                _requiredString(stayJson['checkInDate'], 'checkInDate'),
+              ),
+              checkOutDate: ReservationLocalDate.parse(
+                _requiredString(stayJson['checkOutDate'], 'checkOutDate'),
+              ),
+              checkInTime: stayJson['checkInTime'] as String?,
+              checkOutTime: stayJson['checkOutTime'] as String?,
+              overnightLocationSnapshot:
+                  stayJson['overnightLocationSnapshot'] as String?,
+            ),
+      notes: json['notes'] as String?,
+      createdAt: _awareDateTime(json['createdAt'], 'reservation.createdAt'),
+      updatedAt: _awareDateTime(json['updatedAt'], 'reservation.updatedAt'),
     );
   }
 
@@ -370,6 +556,13 @@ class LocalItineraryDraftStore {
       if (parsed != null) return parsed;
     }
     throw FormatException('$label must be an ISO-8601 datetime.');
+  }
+
+  static DateTime _awareDateTime(Object? value, String label) {
+    if (value is! String || !RegExp(r'(Z|[+-]\d{2}:\d{2})$').hasMatch(value)) {
+      throw FormatException('$label must include an explicit timezone offset.');
+    }
+    return _dateTime(value, label).toUtc();
   }
 
   static T _enumByName<T extends Enum>(

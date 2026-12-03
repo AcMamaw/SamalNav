@@ -42,13 +42,57 @@ class TravelRouteRequest {
   final TravelCoordinate to;
   final PreferredTravelMode mode;
   final DateTime itineraryDate;
+  final String? candidateDestinationIdentifier;
 
   const TravelRouteRequest({
     required this.from,
     required this.to,
     required this.mode,
     required this.itineraryDate,
+    this.candidateDestinationIdentifier,
   });
+}
+
+enum TravelRouteResultStatus {
+  available,
+  invalidRequest,
+  unsupportedMode,
+  noRoute,
+  noSegment,
+  httpFailure,
+  timeout,
+  networkUnavailable,
+  malformedResponse,
+  invalidResponse,
+  providerError,
+}
+
+/// Typed provider outcome. Failure outcomes never contain fabricated estimates.
+class TravelRouteResult {
+  final TravelRouteResultStatus status;
+  final TravelRouteEstimate? estimate;
+  final String? message;
+  final String? providerCode;
+  final int? httpStatusCode;
+  final TravelRouteRequest? request;
+  final String? providerIdentifier;
+  final Uri? endpoint;
+  final String? routingProfile;
+
+  const TravelRouteResult({
+    required this.status,
+    this.estimate,
+    this.message,
+    this.providerCode,
+    this.httpStatusCode,
+    this.request,
+    this.providerIdentifier,
+    this.endpoint,
+    this.routingProfile,
+  });
+
+  bool get isAvailable =>
+      status == TravelRouteResultStatus.available && estimate != null;
 }
 
 /// Route data returned by an explicitly selected provider. Provenance and
@@ -60,6 +104,17 @@ class TravelRouteEstimate {
   final String source;
   final DateTime retrievedAt;
   final DateTime? freshUntil;
+  final String? providerIdentifier;
+  final Uri? endpoint;
+  final String? routingProfile;
+  final String? candidateDestinationIdentifier;
+  final DateTime? itineraryDate;
+  final TravelCoordinate? requestedFrom;
+  final TravelCoordinate? requestedTo;
+  final TravelCoordinate? snappedFrom;
+  final TravelCoordinate? snappedTo;
+  final double? providerDistanceMeters;
+  final double? providerDurationSeconds;
 
   const TravelRouteEstimate({
     required this.mode,
@@ -68,6 +123,17 @@ class TravelRouteEstimate {
     required this.source,
     required this.retrievedAt,
     required this.freshUntil,
+    this.providerIdentifier,
+    this.endpoint,
+    this.routingProfile,
+    this.candidateDestinationIdentifier,
+    this.itineraryDate,
+    this.requestedFrom,
+    this.requestedTo,
+    this.snappedFrom,
+    this.snappedTo,
+    this.providerDistanceMeters,
+    this.providerDurationSeconds,
   });
 }
 
@@ -76,7 +142,7 @@ class TravelRouteEstimate {
 abstract interface class TravelRoutingProvider {
   bool supports(PreferredTravelMode mode);
 
-  Future<TravelRouteEstimate?> estimateRoute(TravelRouteRequest request);
+  Future<TravelRouteResult> estimateRoute(TravelRouteRequest request);
 }
 
 enum TravelLegKind {
@@ -358,6 +424,14 @@ class CarsTravelAssessmentService {
         transfer.fromDestinationId == from && transfer.toDestinationId == to,
   );
 
+  bool _sameCoordinate(TravelCoordinate left, TravelCoordinate right) =>
+      left.latitude == right.latitude && left.longitude == right.longitude;
+
+  bool _sameDate(DateTime left, DateTime right) =>
+      left.year == right.year &&
+      left.month == right.month &&
+      left.day == right.day;
+
   TravelLegAssessment _unavailableLeg({
     required String? fromId,
     required String toId,
@@ -452,11 +526,27 @@ class CarsTravelAssessmentService {
       );
     }
     try {
-      final estimate = await provider.estimateRoute(
-        TravelRouteRequest(from: from, to: to, mode: mode, itineraryDate: date),
+      final result = await provider.estimateRoute(
+        TravelRouteRequest(
+          from: from,
+          to: to,
+          mode: mode,
+          itineraryDate: date,
+          candidateDestinationIdentifier: toId,
+        ),
       );
-      if (estimate == null ||
+      final estimate = result.estimate;
+      if (!result.isAvailable ||
+          estimate == null ||
           estimate.mode != mode ||
+          (estimate.requestedFrom != null &&
+              !_sameCoordinate(estimate.requestedFrom!, from)) ||
+          (estimate.requestedTo != null &&
+              !_sameCoordinate(estimate.requestedTo!, to)) ||
+          (estimate.candidateDestinationIdentifier != null &&
+              estimate.candidateDestinationIdentifier != toId) ||
+          (estimate.itineraryDate != null &&
+              !_sameDate(estimate.itineraryDate!, date)) ||
           !estimate.routeDistanceKm.isFinite ||
           estimate.routeDistanceKm < 0 ||
           !estimate.durationMinutes.isFinite ||
@@ -470,6 +560,7 @@ class CarsTravelAssessmentService {
           kind: kind,
           straightLineKm: geometry,
           reason:
+              result.message ??
               'Routing provider returned incomplete or invalid route metadata.',
         );
       }

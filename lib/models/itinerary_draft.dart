@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'destination_record.dart';
+import 'pre_booked_reservation.dart';
 import 'price_info.dart';
 
 enum PlanningMethod { manualSelection, circuitBased, systemGenerated }
@@ -302,6 +303,7 @@ class ItineraryDraft {
   final List<CircuitReference> selectedCircuits;
   final CarsRunReference? carsRunReference;
   final DraftOptimizationResult? optimizationResult;
+  final List<PreBookedReservation> preBookedReservations;
 
   ItineraryDraft({
     required this.id,
@@ -312,10 +314,12 @@ class ItineraryDraft {
     required this.trip,
     required List<DraftStop> stops,
     List<CircuitReference> selectedCircuits = const [],
+    List<PreBookedReservation> preBookedReservations = const [],
     this.carsRunReference,
     this.optimizationResult,
   }) : stops = List.unmodifiable(stops),
-       selectedCircuits = List.unmodifiable(selectedCircuits) {
+       selectedCircuits = List.unmodifiable(selectedCircuits),
+       preBookedReservations = List.unmodifiable(preBookedReservations) {
     if (method == PlanningMethod.manualSelection &&
         this.selectedCircuits.isNotEmpty) {
       throw ArgumentError('Manual drafts cannot contain selected circuits.');
@@ -344,6 +348,15 @@ class ItineraryDraft {
 
   DraftValidation validate() {
     final errors = <String>[...trip.validate()];
+    final reservationIds = <String>{};
+    for (final reservation in preBookedReservations) {
+      errors.addAll(reservation.validate());
+      if (!reservationIds.add(reservation.id)) {
+        errors.add(
+          'Duplicate Pre-Booked reservation identifier: ${reservation.id}.',
+        );
+      }
+    }
     final active = stops.where((stop) => stop.isIncluded).toList();
     final ids = <String>{};
     for (final stop in active) {
@@ -369,6 +382,110 @@ class ItineraryDraft {
       }
     }
     return DraftValidation(errors);
+  }
+
+  /// Adds a structurally valid reservation without assessing its feasibility.
+  ItineraryDraft addPreBookedReservation(
+    PreBookedReservation reservation, {
+    DateTime? now,
+  }) {
+    if (preBookedReservations.any((item) => item.id == reservation.id)) {
+      throw ArgumentError('A reservation with this identifier already exists.');
+    }
+    _requireValidReservation(reservation);
+    return _copyWithReservations([
+      ...preBookedReservations,
+      reservation,
+    ], now: now);
+  }
+
+  /// Replaces editable fields while requiring the original local ID and
+  /// creation timestamp to remain stable.
+  ItineraryDraft updatePreBookedReservation(
+    String reservationId,
+    PreBookedReservation replacement, {
+    DateTime? now,
+  }) {
+    final index = preBookedReservations.indexWhere(
+      (item) => item.id == reservationId,
+    );
+    if (index < 0) {
+      throw ArgumentError('Reservation $reservationId was not found.');
+    }
+    final original = preBookedReservations[index];
+    if (replacement.id != original.id ||
+        replacement.createdAt != original.createdAt) {
+      throw ArgumentError(
+        'Reservation edits must preserve ID and creation time.',
+      );
+    }
+    final modifiedAt = (now ?? DateTime.now()).toUtc();
+    final updatedReservation = replacement.withUpdatedAt(modifiedAt);
+    _requireValidReservation(updatedReservation);
+    final updated = [...preBookedReservations];
+    updated[index] = updatedReservation;
+    return _copyWithReservations(updated, now: modifiedAt);
+  }
+
+  /// Removes only the local itinerary record; the external arrangement is
+  /// unaffected.
+  ItineraryDraft removePreBookedReservation(
+    String reservationId, {
+    DateTime? now,
+  }) {
+    if (!preBookedReservations.any((item) => item.id == reservationId)) {
+      throw ArgumentError('Reservation $reservationId was not found.');
+    }
+    return _copyWithReservations(
+      preBookedReservations.where((item) => item.id != reservationId).toList(),
+      now: now,
+    );
+  }
+
+  /// Replaces the editable local reservation collection while retaining IDs
+  /// and creation timestamps for any record that already belongs to this draft.
+  ItineraryDraft withPreBookedReservations(
+    Iterable<PreBookedReservation> reservations, {
+    DateTime? now,
+  }) {
+    final replacements = reservations.toList();
+    final originals = {for (final item in preBookedReservations) item.id: item};
+    for (final item in replacements) {
+      _requireValidReservation(item);
+      final original = originals[item.id];
+      if (original != null && original.createdAt != item.createdAt) {
+        throw ArgumentError(
+          'Reservation edits must preserve the original creation time.',
+        );
+      }
+    }
+    if (replacements.map((item) => item.id).toSet().length !=
+        replacements.length) {
+      throw ArgumentError('Reservation identifiers must be unique.');
+    }
+    return _copyWithReservations(replacements, now: now);
+  }
+
+  ItineraryDraft _copyWithReservations(
+    List<PreBookedReservation> reservations, {
+    DateTime? now,
+  }) => ItineraryDraft(
+    id: id,
+    method: method,
+    stage: stage,
+    createdAt: createdAt,
+    updatedAt: (now ?? DateTime.now()).toUtc(),
+    trip: trip,
+    stops: stops,
+    selectedCircuits: selectedCircuits,
+    preBookedReservations: reservations,
+    carsRunReference: carsRunReference,
+    optimizationResult: optimizationResult,
+  );
+
+  static void _requireValidReservation(PreBookedReservation reservation) {
+    final errors = reservation.validate();
+    if (errors.isNotEmpty) throw ArgumentError(errors.join(' '));
   }
 
   ItineraryDraft transitionTo(
@@ -431,6 +548,7 @@ class ItineraryDraft {
       trip: trip,
       stops: stops,
       selectedCircuits: selectedCircuits,
+      preBookedReservations: preBookedReservations,
       carsRunReference: carsRunReference,
       optimizationResult: switch (next) {
         DraftStage.optimizationResults => result,

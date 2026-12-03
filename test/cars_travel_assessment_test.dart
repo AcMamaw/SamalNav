@@ -66,17 +66,21 @@ class FakeRoutingProvider implements TravelRoutingProvider {
   bool supports(PreferredTravelMode mode) => supported;
 
   @override
-  Future<TravelRouteEstimate?> estimateRoute(TravelRouteRequest request) async {
+  Future<TravelRouteResult> estimateRoute(TravelRouteRequest request) async {
     requests.add(request);
-    return response?.call(request) ??
-        TravelRouteEstimate(
-          mode: request.mode,
-          routeDistanceKm: 12,
-          durationMinutes: 35,
-          source: 'test router',
-          retrievedAt: assessmentNow.subtract(const Duration(minutes: 1)),
-          freshUntil: assessmentNow.add(const Duration(hours: 1)),
-        );
+    return TravelRouteResult(
+      status: TravelRouteResultStatus.available,
+      estimate:
+          response?.call(request) ??
+          TravelRouteEstimate(
+            mode: request.mode,
+            routeDistanceKm: 12,
+            durationMinutes: 35,
+            source: 'test router',
+            retrievedAt: assessmentNow.subtract(const Duration(minutes: 1)),
+            freshUntil: assessmentNow.add(const Duration(hours: 1)),
+          ),
+    );
   }
 }
 
@@ -166,6 +170,93 @@ void main() {
           result.days.single.timeCompatibility,
           AvailableTimeCompatibility.exceedsAvailableTime,
         );
+      },
+    );
+
+    test(
+      'rejects provider evidence tied to a different route request',
+      () async {
+        final wrongEstimates = [
+          TravelRouteEstimate(
+            mode: PreferredTravelMode.car,
+            routeDistanceKm: 12,
+            durationMinutes: 35,
+            source: 'test router',
+            retrievedAt: assessmentNow,
+            freshUntil: assessmentNow.add(const Duration(hours: 1)),
+            providerIdentifier: 'osrm',
+            requestedFrom: const TravelCoordinate(8, 8),
+            requestedTo: const TravelCoordinate(10, 10),
+            candidateDestinationIdentifier: 'a',
+            itineraryDate: DateTime(2026, 11, 18),
+          ),
+          TravelRouteEstimate(
+            mode: PreferredTravelMode.car,
+            routeDistanceKm: 12,
+            durationMinutes: 35,
+            source: 'test router',
+            retrievedAt: assessmentNow,
+            freshUntil: assessmentNow.add(const Duration(hours: 1)),
+            providerIdentifier: 'osrm',
+            requestedFrom: const TravelCoordinate(9, 9),
+            requestedTo: const TravelCoordinate(11, 11),
+            candidateDestinationIdentifier: 'a',
+            itineraryDate: DateTime(2026, 11, 18),
+          ),
+          TravelRouteEstimate(
+            mode: PreferredTravelMode.walking,
+            routeDistanceKm: 12,
+            durationMinutes: 35,
+            source: 'test router',
+            retrievedAt: assessmentNow,
+            freshUntil: assessmentNow.add(const Duration(hours: 1)),
+            providerIdentifier: 'osrm',
+            requestedFrom: const TravelCoordinate(9, 9),
+            requestedTo: const TravelCoordinate(10, 10),
+            candidateDestinationIdentifier: 'a',
+            itineraryDate: DateTime(2026, 11, 18),
+          ),
+          TravelRouteEstimate(
+            mode: PreferredTravelMode.car,
+            routeDistanceKm: 12,
+            durationMinutes: 35,
+            source: 'test router',
+            retrievedAt: assessmentNow,
+            freshUntil: assessmentNow.add(const Duration(hours: 1)),
+            providerIdentifier: 'osrm',
+            requestedFrom: const TravelCoordinate(9, 9),
+            requestedTo: const TravelCoordinate(10, 10),
+            candidateDestinationIdentifier: 'other',
+            itineraryDate: DateTime(2026, 11, 18),
+          ),
+          TravelRouteEstimate(
+            mode: PreferredTravelMode.car,
+            routeDistanceKm: 12,
+            durationMinutes: 35,
+            source: 'test router',
+            retrievedAt: assessmentNow,
+            freshUntil: assessmentNow.add(const Duration(hours: 1)),
+            providerIdentifier: 'osrm',
+            requestedFrom: const TravelCoordinate(9, 9),
+            requestedTo: const TravelCoordinate(10, 10),
+            candidateDestinationIdentifier: 'a',
+            itineraryDate: DateTime(2026, 11, 19),
+          ),
+        ];
+
+        for (final estimate in wrongEstimates) {
+          final result = await service.assess(
+            draft(),
+            provider: FakeRoutingProvider(response: (_) => estimate),
+            now: assessmentNow,
+          );
+          expect(
+            result.days.single.legs.single.state,
+            TravelEstimateState.unavailable,
+          );
+          expect(result.days.single.legs.single.routeDistanceKm, isNull);
+          expect(result.days.single.legs.single.estimatedTravelMinutes, isNull);
+        }
       },
     );
 

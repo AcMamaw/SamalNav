@@ -5,6 +5,7 @@ import 'package:samal_nav/algorithms/moga_engine.dart' as moga;
 import 'package:samal_nav/models/destination_record.dart';
 import 'package:samal_nav/models/itinerary_draft.dart';
 import 'package:samal_nav/models/price_info.dart';
+import 'package:samal_nav/models/pre_booked_reservation.dart';
 import 'package:samal_nav/screens/tourist_screens/system_generated_draft_review_page.dart';
 
 const _a = '11111111-1111-4111-8111-111111111111';
@@ -124,6 +125,50 @@ void main() {
       find.byKey(const Key('accept_system_optimized_itinerary')),
       findsNothing,
     );
+  });
+
+  testWidgets('reservation-bearing draft shows the temporary MO-GA guard', (
+    tester,
+  ) async {
+    var optimizerCalls = 0;
+    final draft = _draft().withPreBookedReservations([
+      PreBookedReservation(
+        type: PreBookedReservationType.activity,
+        nameSnapshot: 'Tourist-reported activity',
+        appointmentTime: ReservationAppointmentTime(
+          startsAt: DateTime.utc(2026, 12, 10, 1),
+          suppliedAs: AppointmentTimeInputKind.startOnly,
+        ),
+      ),
+    ]);
+    await tester.pumpWidget(
+      _host(
+        draft,
+        optimizer: (_) {
+          optimizerCalls++;
+          return _result(const [_a]);
+        },
+      ),
+    );
+    await tester.tap(find.text('Open draft'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const Key('reservation_optimization_guard')),
+      findsOneWidget,
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('optimize_system_draft')),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const Key('optimize_system_draft')))
+          .onPressed,
+      isNull,
+    );
+    expect(optimizerCalls, 0);
   });
 
   testWidgets('missing and invalid origins are explained', (tester) async {

@@ -158,12 +158,28 @@ class CarsBudgetAssessmentService {
     BudgetCostComponent.accommodation,
   ];
 
+  static const _allCostComponents = {
+    ..._budgetedComponents,
+    BudgetCostComponent.packageBundle,
+  };
+
   CarsBudgetAssessment assess({
     required TripConfiguration trip,
     required List<BudgetCostItem> costs,
     required Map<BudgetCostComponent, BudgetComponentCoverage> coverage,
     required DateTime now,
+    Set<BudgetCostComponent>? componentsToAssess,
   }) {
+    final selectedComponents = componentsToAssess ?? _allCostComponents;
+    if (selectedComponents.isEmpty ||
+        !selectedComponents.every(_allCostComponents.contains)) {
+      throw ArgumentError.value(
+        selectedComponents,
+        'componentsToAssess',
+        'Must include supported cost components.',
+      );
+    }
+
     final reasons = <String>{};
     final currency = _normalizeCurrency(trip.currency);
     final budgetMaximum = trip.budgetMaximum;
@@ -198,6 +214,7 @@ class CarsBudgetAssessmentService {
 
     final uniqueItems = <String, BudgetCostItem>{};
     for (final item in costs) {
+      if (!selectedComponents.contains(item.component)) continue;
       if (item.id.trim().isEmpty || uniqueItems.containsKey(item.id)) {
         reasons.add('Cost item identifiers must be present and unique.');
       } else {
@@ -227,6 +244,15 @@ class CarsBudgetAssessmentService {
         coveredComponents.add(item.component);
       }
     }
+    if (componentsToAssess != null) {
+      for (final item in uniqueItems.values.where(
+        (item) => item.component == BudgetCostComponent.packageBundle,
+      )) {
+        coveredComponents.addAll(
+          item.includedComponents.where(selectedComponents.contains),
+        );
+      }
+    }
 
     final costBreakdown = <BudgetCostComponent, double>{};
     final validatedAmounts = <double>[];
@@ -251,7 +277,9 @@ class CarsBudgetAssessmentService {
       );
     }
 
-    for (final component in _budgetedComponents) {
+    for (final component in _budgetedComponents.where(
+      selectedComponents.contains,
+    )) {
       final declared = coverage[component];
       if (declared == null) {
         reasons.add('Coverage for ${component.name} costs is unknown.');

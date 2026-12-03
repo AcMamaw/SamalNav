@@ -47,54 +47,121 @@ CarsCandidate testCandidate({
   supportedSuitabilityCodes: supported,
   requiredSuitabilityCodes: required,
   criterionScores:
-      scores ?? {for (final criterion in CarsCriterion.values) criterion: 80.0},
+      scores ?? {for (final criterion in CarsCriterion.values) criterion: 0.8},
   rawContext: rawContext,
 );
 
 void main() {
   group('CarsRecommendationEngine', () {
+    test(
+      'owner-approved operational profile is explicit and sums all weights',
+      () {
+        final profile = CarsWeightProfile.operationalOwnerApproved;
+        expect(profile.isOperationallyApproved, isTrue);
+        expect(profile.academicValidationPending, isTrue);
+        expect(profile.isProvisional, isFalse);
+        expect(profile.id, 'task-64-owner-approved-operational-weights');
+        expect(profile.weights, {
+          CarsCriterion.interestActivityMatch: 0.1548,
+          CarsCriterion.publicDestinationRating: 0.1718,
+          CarsCriterion.weatherSuitability: 0.1695,
+          CarsCriterion.budgetCompatibility: 0.1785,
+          CarsCriterion.travelDistanceSuitability: 0.1627,
+          CarsCriterion.availableTravelTimeCompatibility: 0.1627,
+        });
+        expect(
+          profile.weights.values.fold<double>(0, (sum, weight) => sum + weight),
+          closeTo(1, CarsWeightProfile.sumTolerance),
+        );
+        expect(
+          () => profile.weights[CarsCriterion.weatherSuitability] = 0.2,
+          throwsUnsupportedError,
+        );
+      },
+    );
+
+    test('operational weight profile drives explicit weighted aggregation', () {
+      final engine = CarsRecommendationEngine.fromWeightProfile(
+        profile: CarsWeightProfile.operationalOwnerApproved,
+        eligibilityEvaluator: testEligibility(),
+      );
+      final result = engine.rank([
+        testCandidate(
+          scores: {for (final criterion in CarsCriterion.values) criterion: 1},
+        ),
+      ]);
+
+      expect(result.ranked.single.recommendationScore, closeTo(1, 1e-9));
+      expect(result.ranked.single.weightedContributions!.length, 6);
+    });
+
+    test('provisional profiles reject invalid weights and incomplete maps', () {
+      expect(
+        () => CarsWeightProfile.provisional(
+          id: 'invalid-sum',
+          weights: {...testWeights, CarsCriterion.weatherSuitability: 0.5},
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => CarsWeightProfile.provisional(
+          id: 'negative',
+          weights: {...testWeights, CarsCriterion.weatherSuitability: -0.1},
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => CarsWeightProfile.provisional(
+          id: 'missing-criterion',
+          weights: Map.of(testWeights)
+            ..remove(CarsCriterion.availableTravelTimeCompatibility),
+        ),
+        throwsArgumentError,
+      );
+    });
+
     test('calculates the weighted recommendation score and contributions', () {
       final scores = <CarsCriterion, double?>{
-        for (final criterion in CarsCriterion.values) criterion: 80.0,
+        for (final criterion in CarsCriterion.values) criterion: 0.8,
       };
       final result = testEngine().rank([testCandidate(scores: scores)]);
       final item = result.ranked.single;
 
-      expect(item.recommendationScore, closeTo(80, 1e-10));
+      expect(item.recommendationScore, closeTo(0.8, 1e-10));
       expect(item.criterionScores, scores);
       for (final criterion in CarsCriterion.values) {
         expect(
           item.weightedContributions![criterion],
-          closeTo(testWeights[criterion]! * 80, 1e-10),
+          closeTo(testWeights[criterion]! * 0.8, 1e-10),
         );
       }
       expect(item.eligibility.isEligible, isTrue);
-      expect(item.explanation, contains('80.00 / 100'));
+      expect(item.explanation, contains('0.80 / 1.00'));
     });
 
     test('matches a hand-calculated six-criterion weighted fixture', () {
       final scores = <CarsCriterion, double?>{
-        CarsCriterion.interestActivityMatch: 100,
-        CarsCriterion.publicDestinationRating: 50,
+        CarsCriterion.interestActivityMatch: 1.0,
+        CarsCriterion.publicDestinationRating: 0.5,
         CarsCriterion.weatherSuitability: 0,
-        CarsCriterion.budgetCompatibility: 80,
-        CarsCriterion.travelDistanceSuitability: 20,
-        CarsCriterion.availableTravelTimeCompatibility: 40,
+        CarsCriterion.budgetCompatibility: 0.8,
+        CarsCriterion.travelDistanceSuitability: 0.2,
+        CarsCriterion.availableTravelTimeCompatibility: 0.4,
       };
 
-      // 25 + 10 + 0 + 12 + 3 + 4 = 54 on the existing 0-100 scale.
+      // 0.25 + 0.10 + 0 + 0.12 + 0.03 + 0.04 = 0.54 on [0,1].
       final result = testEngine().rank([testCandidate(scores: scores)]);
       final item = result.ranked.single;
 
       expect(item.weightedContributions, {
-        CarsCriterion.interestActivityMatch: 25,
-        CarsCriterion.publicDestinationRating: 10,
-        CarsCriterion.weatherSuitability: 0,
-        CarsCriterion.budgetCompatibility: 12,
-        CarsCriterion.travelDistanceSuitability: 3,
-        CarsCriterion.availableTravelTimeCompatibility: 4,
+        CarsCriterion.interestActivityMatch: closeTo(0.25, 1e-12),
+        CarsCriterion.publicDestinationRating: closeTo(0.1, 1e-12),
+        CarsCriterion.weatherSuitability: closeTo(0, 1e-12),
+        CarsCriterion.budgetCompatibility: closeTo(0.12, 1e-12),
+        CarsCriterion.travelDistanceSuitability: closeTo(0.03, 1e-12),
+        CarsCriterion.availableTravelTimeCompatibility: closeTo(0.04, 1e-12),
       });
-      expect(item.recommendationScore, 54);
+      expect(item.recommendationScore, 0.54);
     });
 
     test('accepts numeric zero and both endpoints as supplied scores', () {
@@ -107,25 +174,23 @@ void main() {
       final allMaximum = testEngine().rank([
         testCandidate(
           id: 'maximum',
-          scores: {
-            for (final criterion in CarsCriterion.values) criterion: 100,
-          },
+          scores: {for (final criterion in CarsCriterion.values) criterion: 1},
         ),
       ]);
 
       expect(allZero.ranked.single.recommendationScore, 0);
       expect(allZero.ranked.single.criterionScores!.values, everyElement(0));
-      expect(allMaximum.ranked.single.recommendationScore, 100);
+      expect(allMaximum.ranked.single.recommendationScore, 1);
     });
 
     test('sorts candidates by descending recommendation score', () {
       final lower = testCandidate(
         id: 'a',
-        scores: {for (final criterion in CarsCriterion.values) criterion: 20},
+        scores: {for (final criterion in CarsCriterion.values) criterion: 0.2},
       );
       final higher = testCandidate(
         id: 'b',
-        scores: {for (final criterion in CarsCriterion.values) criterion: 90},
+        scores: {for (final criterion in CarsCriterion.values) criterion: 0.9},
       );
 
       final result = testEngine().rank([lower, higher]);
@@ -188,10 +253,16 @@ void main() {
       );
     });
 
-    test('rejects score below zero, above 100, or non-finite', () {
-      for (final invalid in [-0.01, 100.01, double.nan, double.infinity]) {
+    test('rejects scores outside zero-to-one and non-finite values', () {
+      for (final invalid in [
+        -0.01,
+        1.01,
+        double.nan,
+        double.infinity,
+        double.negativeInfinity,
+      ]) {
         final scores = {
-          for (final criterion in CarsCriterion.values) criterion: 50.0,
+          for (final criterion in CarsCriterion.values) criterion: 0.5,
           CarsCriterion.weatherSuitability: invalid,
         };
         expect(
@@ -205,7 +276,7 @@ void main() {
       'reports missing criterion scores without assigning zero or redistributing weights',
       () {
         final scores = {
-          for (final criterion in CarsCriterion.values) criterion: 75.0,
+          for (final criterion in CarsCriterion.values) criterion: 0.75,
         }..remove(CarsCriterion.weatherSuitability);
         final result = testEngine().rank([testCandidate(scores: scores)]);
 
@@ -224,7 +295,7 @@ void main() {
       'raw public rating alone cannot satisfy the CARS rating criterion',
       () {
         final scores = <CarsCriterion, double?>{
-          for (final criterion in CarsCriterion.values) criterion: 75.0,
+          for (final criterion in CarsCriterion.values) criterion: 0.75,
         };
         scores[CarsCriterion.publicDestinationRating] = null;
 
@@ -254,7 +325,7 @@ void main() {
       'rejects an invalid supplied score even when another score is missing',
       () {
         final scores = {
-          for (final criterion in CarsCriterion.values) criterion: 75.0,
+          for (final criterion in CarsCriterion.values) criterion: 0.75,
         }..remove(CarsCriterion.weatherSuitability);
         scores[CarsCriterion.budgetCompatibility] = double.nan;
 
@@ -286,11 +357,11 @@ void main() {
     test('eligibility is separate from all six weighted criteria', () {
       final lowScore = testCandidate(
         id: 'low-score',
-        scores: {for (final criterion in CarsCriterion.values) criterion: 10},
+        scores: {for (final criterion in CarsCriterion.values) criterion: 0.1},
       );
       final highScore = testCandidate(
         id: 'high-score',
-        scores: {for (final criterion in CarsCriterion.values) criterion: 90},
+        scores: {for (final criterion in CarsCriterion.values) criterion: 0.9},
       );
 
       final result = testEngine().rank([lowScore, highScore]);

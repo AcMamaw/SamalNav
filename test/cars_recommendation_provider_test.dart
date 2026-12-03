@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:samal_nav/algorithms/cars_assessment_input_preparer.dart';
+import 'package:samal_nav/algorithms/cars_available_time_evidence.dart';
 import 'package:samal_nav/algorithms/cars_budget_assessment.dart';
 import 'package:samal_nav/algorithms/cars_engine.dart';
 import 'package:samal_nav/algorithms/cars_interest_activity_matcher.dart';
@@ -124,6 +125,7 @@ CarsAssessmentPreparationInput _input({
   bool budgetComplete = true,
   bool withTravel = true,
   bool travelComplete = true,
+  bool withCandidateTimeEvidence = true,
 }) => CarsAssessmentPreparationInput(
   destination: destination ?? _destination(),
   interestActivityMatch:
@@ -137,8 +139,63 @@ CarsAssessmentPreparationInput _input({
   weather: _weather(weatherCoverage),
   budget: withBudget ? _budget(complete: budgetComplete) : null,
   travel: withTravel ? _travel(complete: travelComplete) : null,
+  availableTimeEvidence: withCandidateTimeEvidence
+      ? _availableTimeEvidence()
+      : null,
   assessedAt: _now,
 );
+
+CarsAvailableTimeEvidence _availableTimeEvidence() {
+  const candidateId = _id;
+  const origin = TripOrigin(latitude: 9, longitude: 9);
+  const destination = TravelCoordinate(10, 10);
+  final day = DateTime.utc(2026, 11, 18);
+  return CarsAvailableTimeEvidence(
+    candidateDestinationIdentifier: candidateId,
+    selectedOrigin: origin,
+    candidateDestinationCoordinates: destination,
+    selectedTravelMode: PreferredTravelMode.car,
+    tripStartDate: day,
+    tripEndDate: day,
+    tripDurationDays: 1,
+    intendedVisitDayNumber: 1,
+    intendedVisitDate: day,
+    dailyAllocations: [
+      CarsDailyAvailableTimeEvidence(
+        dayNumber: 1,
+        date: day,
+        availableDuration: 240,
+        durationUnit: CarsTimeDurationUnit.minutes,
+      ),
+    ],
+    routeEvidence: CarsCandidateRouteDurationEvidence(
+      candidateDestinationIdentifier: candidateId,
+      originCoordinates: const TravelCoordinate(9, 9),
+      destinationCoordinates: destination,
+      travelMode: PreferredTravelMode.car,
+      duration: 20,
+      durationUnit: CarsTimeDurationUnit.minutes,
+      providerIdentifier: 'test route provider',
+      sourceReference: 'fixture:route',
+      availability: CarsTimeEvidenceAvailability.available,
+      qualification: CarsTimeEvidenceQualification.verified,
+      retrievedAt: _now,
+      validUntil: null,
+    ),
+    visitDurationEvidence: CarsCandidateVisitDurationEvidence(
+      candidateDestinationIdentifier: candidateId,
+      duration: 60,
+      durationUnit: CarsTimeDurationUnit.minutes,
+      sourceReference: 'fixture:visit',
+      availability: CarsTimeEvidenceAvailability.available,
+      qualification: CarsTimeEvidenceQualification.verified,
+      evidenceAt: _now,
+      retrievedAt: _now,
+      validUntil: null,
+    ),
+    assessedAt: _now,
+  );
+}
 
 CarsRecommendationAssessmentRecord _record(
   CarsAssessmentPreparationInput input,
@@ -183,7 +240,7 @@ class _TestPolicy implements CarsApprovedCriterionScoringPolicy {
     Map<CarsCriterion, String?>? references,
   }) : scores =
            scores ??
-           {for (final criterion in CarsCriterion.values) criterion: 80},
+           {for (final criterion in CarsCriterion.values) criterion: 0.8},
        references =
            references ??
            {
@@ -410,7 +467,7 @@ void main() {
         expect(package.ranking.excluded, isEmpty);
         expect(
           package.ranking.ranked.single.recommendationScore,
-          closeTo(80, 1e-8),
+          closeTo(0.8, 1e-8),
         );
         expect(policy.invoked, CarsCriterion.values.toSet());
         expect(package.assessmentInputs[_id]!.hasAllCriterionScores, isTrue);
@@ -432,6 +489,7 @@ void main() {
           weatherCoverage: WeatherForecastCoverage.stale,
           withBudget: false,
           withTravel: false,
+          withCandidateTimeEvidence: false,
         );
         final policy = _TestPolicy();
         final package = await _provider(
@@ -458,7 +516,13 @@ void main() {
     );
 
     test('invalid scores and missing policy references remain null', () async {
-      for (final invalidScore in [-0.1, 100.1, double.nan, double.infinity]) {
+      for (final invalidScore in [
+        -0.1,
+        1.1,
+        double.nan,
+        double.infinity,
+        double.negativeInfinity,
+      ]) {
         final scorePolicy = _TestPolicy(
           scores: {
             for (final criterion in CarsCriterion.values)

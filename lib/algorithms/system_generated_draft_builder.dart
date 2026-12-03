@@ -3,6 +3,7 @@ import 'dart:math';
 import '../models/cars_models.dart';
 import '../models/destination_record.dart';
 import '../models/itinerary_draft.dart';
+import '../models/pre_booked_reservation.dart';
 
 /// Converts a tourist-reviewed CARS selection into the shared draft contract.
 /// This builder does not score candidates or run MO-GA.
@@ -16,6 +17,7 @@ class SystemGeneratedDraftBuilder {
     required List<DestinationRecord> destinations,
     required TripConfiguration trip,
     required CarsRunReference carsRunReference,
+    List<PreBookedReservation> preBookedReservations = const [],
     DateTime? now,
   }) {
     final tripErrors = trip.validate();
@@ -98,6 +100,7 @@ class SystemGeneratedDraftBuilder {
       updatedAt: timestamp,
       trip: trip,
       stops: stops,
+      preBookedReservations: preBookedReservations,
       carsRunReference: carsRunReference,
     );
   }

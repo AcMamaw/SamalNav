@@ -4,6 +4,7 @@ import 'package:samal_nav/algorithms/system_generated_draft_builder.dart';
 import 'package:samal_nav/models/cars_models.dart';
 import 'package:samal_nav/models/destination_record.dart';
 import 'package:samal_nav/models/itinerary_draft.dart';
+import 'package:samal_nav/models/pre_booked_reservation.dart';
 
 const _idA = '11111111-1111-4111-8111-111111111111';
 const _idB = '22222222-2222-4222-8222-222222222222';
@@ -25,7 +26,7 @@ void main() {
       'Cave Trail',
       scores: {
         for (final criterion in CarsCriterion.values)
-          if (criterion != CarsCriterion.weatherSuitability) criterion: 70,
+          if (criterion != CarsCriterion.weatherSuitability) criterion: 0.7,
       },
     ),
   ]);
@@ -59,6 +60,27 @@ void main() {
       StopProvenanceKind.carsRecommendation,
     );
     expect(draft.trip.origin?.label, 'Port');
+  });
+
+  test('retains supplied Pre-Booked commitments in the generated draft', () {
+    final commitment = PreBookedReservation(
+      id: 'external-commitment',
+      type: PreBookedReservationType.dining,
+      nameSnapshot: 'Dinner reservation',
+      createdAt: DateTime.utc(2026, 1, 1),
+      updatedAt: DateTime.utc(2026, 1, 1),
+    );
+    final draft = const SystemGeneratedDraftBuilder().build(
+      ranking: ranking,
+      selectedDestinationIds: const [_idA],
+      assignedDays: const {_idA: 1},
+      destinations: destinations,
+      trip: TripConfiguration(durationDays: 1, availableHoursPerDay: 8),
+      carsRunReference: const CarsRunReference('cars-run-test'),
+      preBookedReservations: [commitment],
+    );
+
+    expect(draft.preBookedReservations.single.id, commitment.id);
   });
 
   test('rejects excluded, unranked, duplicate, or unassigned selections', () {
@@ -128,7 +150,7 @@ CarsCandidate _candidate(
   approvalStatus: 'approved',
   accreditationStatus: 'accredited',
   criterionScores:
-      scores ?? {for (final criterion in CarsCriterion.values) criterion: 80},
+      scores ?? {for (final criterion in CarsCriterion.values) criterion: 0.8},
 );
 
 DestinationRecord _destination(String id, String name) => DestinationRecord(

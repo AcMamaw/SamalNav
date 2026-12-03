@@ -2,6 +2,7 @@ import '../models/cars_models.dart';
 import '../models/destination_record.dart';
 import '../services/open_weather_map_service.dart';
 import 'cars_budget_assessment.dart';
+import 'cars_available_time_evidence.dart';
 import 'cars_interest_activity_matcher.dart';
 import 'cars_travel_assessment.dart';
 
@@ -53,6 +54,7 @@ class CarsAssessmentPreparationInput {
   final WeatherForecastResult? weather;
   final CarsBudgetAssessment? budget;
   final CarsTravelAssessment? travel;
+  final CarsAvailableTimeEvidence? availableTimeEvidence;
   final DateTime assessedAt;
 
   const CarsAssessmentPreparationInput({
@@ -62,6 +64,7 @@ class CarsAssessmentPreparationInput {
     required this.weather,
     required this.budget,
     required this.travel,
+    this.availableTimeEvidence,
     required this.assessedAt,
   });
 }
@@ -156,18 +159,40 @@ class CarsAssessmentInputPreparer {
           evidence: match,
           explanation: 'No specific tourist preference was selected.',
         );
+      case CarsInterestActivityMatchStatus.preferenceStateUnavailable:
+      case CarsInterestActivityMatchStatus.preferenceConfirmationUnavailable:
+        return _EvidenceState(
+          status: CarsAssessmentInputStatus.insufficientData,
+          evidence: match,
+          explanation:
+              'Preference state is missing or not explicitly confirmed.',
+        );
       case CarsInterestActivityMatchStatus.mappingUnavailable:
+      case CarsInterestActivityMatchStatus.mappingRevoked:
         return _EvidenceState(
           status: CarsAssessmentInputStatus.unavailable,
           evidence: match,
           explanation:
               'No authoritative preference-to-activity mapping is available.',
         );
+      case CarsInterestActivityMatchStatus.mappingInvalid:
+        return _EvidenceState(
+          status: CarsAssessmentInputStatus.invalid,
+          evidence: match,
+          explanation: 'Preference-to-activity mapping provenance is invalid.',
+        );
       case CarsInterestActivityMatchStatus.unsupportedPreferenceIdentifiers:
         return _EvidenceState(
           status: CarsAssessmentInputStatus.unsupported,
           evidence: match,
           explanation: 'One or more preference identifiers are unsupported.',
+        );
+      case CarsInterestActivityMatchStatus.unmappedActivityCategoryIdentifiers:
+        return _EvidenceState(
+          status: CarsAssessmentInputStatus.unsupported,
+          evidence: match,
+          explanation:
+              'One or more activity category codes lack crosswalk coverage.',
         );
       case CarsInterestActivityMatchStatus.activityCategoriesUnavailable:
         return _EvidenceState(
@@ -176,6 +201,9 @@ class CarsAssessmentInputPreparer {
           explanation: 'Destination activity-category evidence is unavailable.',
         );
       case CarsInterestActivityMatchStatus.activityRelationshipsIncomplete:
+      case CarsInterestActivityMatchStatus.activityRetrievalIncomplete:
+      case CarsInterestActivityMatchStatus.activityPaginationIncomplete:
+      case CarsInterestActivityMatchStatus.uncertainActivityPublication:
         return _EvidenceState(
           status: CarsAssessmentInputStatus.insufficientData,
           evidence: match,
@@ -183,6 +211,7 @@ class CarsAssessmentInputPreparer {
               'Destination activity-category relationships are incomplete.',
         );
       case CarsInterestActivityMatchStatus.duplicateActivityIdentifiers:
+      case CarsInterestActivityMatchStatus.activityDestinationMismatch:
       case CarsInterestActivityMatchStatus.invalidActivityEvidence:
         return _EvidenceState(
           status: CarsAssessmentInputStatus.invalid,
@@ -361,25 +390,34 @@ class CarsAssessmentInputPreparer {
   }
 
   _EvidenceState _availableTimeEvidence(CarsAssessmentPreparationInput input) {
-    final travel = input.travel;
-    if (travel == null) {
+    final evidence = input.availableTimeEvidence;
+    if (evidence == null) {
       return const _EvidenceState(
         status: CarsAssessmentInputStatus.unavailable,
-        explanation: 'Available-travel-time assessment is unavailable.',
+        explanation:
+            'Candidate-specific available-time evidence is unavailable.',
       );
     }
-    final legs = travel.days.expand((day) => day.legs).toList();
-    final hasValues = travel.days.every(
-      (day) =>
-          day.totalEstimatedTravelMinutes != null &&
-          day.availableMinutes != null &&
-          day.timeCompatibility != AvailableTimeCompatibility.unknown,
-    );
-    return _travelState(
-      travel,
-      legs,
-      hasValues: hasValues,
-      explanation: 'Provider-backed travel-time comparison is incomplete.',
+    if (evidence.candidateDestinationIdentifier != input.destination.id ||
+        !input.destination.hasUsableCoordinates ||
+        evidence.candidateDestinationCoordinates == null ||
+        evidence.candidateDestinationCoordinates!.latitude !=
+            input.destination.lat ||
+        evidence.candidateDestinationCoordinates!.longitude !=
+            input.destination.lng) {
+      return _EvidenceState(
+        status: CarsAssessmentInputStatus.invalid,
+        evidence: evidence,
+        explanation:
+            'Candidate-specific time evidence belongs to a different destination.',
+      );
+    }
+    return _EvidenceState(
+      status: CarsAssessmentInputStatus.available,
+      evidence: evidence,
+      explanation:
+          'Candidate-specific route, visit-duration, and daily allocation '
+          'evidence supplied for validation.',
     );
   }
 

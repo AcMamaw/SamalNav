@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 
 import '../../algorithms/manual_selection_moga_adapter.dart';
 import '../../models/itinerary_draft.dart';
+import '../../models/destination_record.dart';
+import '../../models/pre_booked_reservation.dart';
+import 'pre_booked_reservations_page.dart';
 
 typedef SystemDraftOptimizer =
     FutureOr<ManualMogaResult> Function(ItineraryDraft readyDraft);
@@ -12,11 +15,15 @@ typedef SystemDraftOptimizer =
 class SystemGeneratedDraftReviewPage extends StatefulWidget {
   final ItineraryDraft draft;
   final SystemDraftOptimizer? optimizer;
+  final List<DestinationRecord> destinationsForReservations;
+  final ValueChanged<List<PreBookedReservation>>? onReservationsChanged;
 
   const SystemGeneratedDraftReviewPage({
     super.key,
     required this.draft,
     this.optimizer,
+    this.destinationsForReservations = const [],
+    this.onReservationsChanged,
   });
 
   @override
@@ -29,6 +36,22 @@ class _SystemGeneratedDraftReviewPageState
   late ItineraryDraft _draft = widget.draft;
   bool _isOptimizing = false;
   String? _error;
+
+  Future<void> _manageReservations() async {
+    final updated = await Navigator.of(context)
+        .push<List<PreBookedReservation>>(
+          MaterialPageRoute(
+            builder: (_) => PreBookedReservationsPage(
+              reservations: _draft.preBookedReservations,
+              destinations: widget.destinationsForReservations,
+            ),
+          ),
+        );
+    if (mounted && updated != null) {
+      setState(() => _draft = _draft.withPreBookedReservations(updated));
+      widget.onReservationsChanged?.call(updated);
+    }
+  }
 
   Future<void> _optimize() async {
     setState(() {
@@ -88,6 +111,9 @@ class _SystemGeneratedDraftReviewPageState
   @override
   Widget build(BuildContext context) {
     final result = _draft.optimizationResult;
+    final reservationSchedule = assessReservationOverlaps(
+      _draft.preBookedReservations,
+    );
     return Scaffold(
       appBar: AppBar(title: const Text('Review system-generated itinerary')),
       body: SafeArea(
@@ -95,6 +121,35 @@ class _SystemGeneratedDraftReviewPageState
           padding: const EdgeInsets.all(16),
           children: [
             _buildTripSummary(),
+            Card(
+              child: ListTile(
+                key: const Key('manage_review_prebooked'),
+                leading: const Icon(Icons.event_note),
+                title: const Text('Pre-Booked arrangements'),
+                subtitle: Text(
+                  _draft.preBookedReservations.isEmpty
+                      ? 'Optional · none added'
+                      : '${_draft.preBookedReservations.length} tourist-reported arrangement(s)',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: result == null ? _manageReservations : null,
+              ),
+            ),
+            for (final reservation in _draft.preBookedReservations)
+              ListTile(
+                key: Key('review_prebooked_${reservation.id}'),
+                leading: const Icon(Icons.event_note),
+                title: Text(reservation.nameSnapshot),
+                subtitle: Text(
+                  '${preBookedReservationTypeLabel(reservation)} · ${preBookedScheduleLabel(reservation)}\n'
+                  '${reservation.locationSnapshot ?? 'Location unresolved'}'
+                  '${reservation.latitude == null ? ' · coordinates unresolved; route feasibility unknown' : ''}'
+                  '${reservationSchedule.knownOverlaps.any((overlap) => overlap.firstReservationId == reservation.id || overlap.secondReservationId == reservation.id) ? ' · known schedule overlap' : ''}'
+                  '${reservationSchedule.unassessedReservationIds.contains(reservation.id) ? ' · full timing unknown' : ''}\n'
+                  '$reservationVerificationLabel',
+                ),
+                isThreeLine: true,
+              ),
             const SizedBox(height: 12),
             const Text(
               'Selected destinations',
@@ -126,6 +181,16 @@ class _SystemGeneratedDraftReviewPageState
                 ),
               ),
             if (result == null) ...[
+              if (_draft.preBookedReservations.isNotEmpty)
+                const Card(
+                  key: Key('reservation_optimization_guard'),
+                  child: Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Text(
+                      'Optimization is unavailable for this draft because the current MO-GA does not account for Pre-Booked schedules. Your reservations and destinations remain in this review.',
+                    ),
+                  ),
+                ),
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 12),
                 child: Text(
@@ -134,7 +199,10 @@ class _SystemGeneratedDraftReviewPageState
               ),
               FilledButton.icon(
                 key: const Key('optimize_system_draft'),
-                onPressed: _isOptimizing ? null : _optimize,
+                onPressed:
+                    _isOptimizing || _draft.preBookedReservations.isNotEmpty
+                    ? null
+                    : _optimize,
                 icon: _isOptimizing
                     ? const SizedBox.square(
                         dimension: 18,
@@ -142,7 +210,11 @@ class _SystemGeneratedDraftReviewPageState
                       )
                     : const Icon(Icons.route),
                 label: Text(
-                  _isOptimizing ? 'Optimizing…' : 'Optimize with MO-GA',
+                  _draft.preBookedReservations.isNotEmpty
+                      ? 'Optimization unavailable with reservations'
+                      : _isOptimizing
+                      ? 'Optimizing…'
+                      : 'Optimize with MO-GA',
                 ),
               ),
             ] else ...[
@@ -323,6 +395,7 @@ ItineraryDraft _orderedForResult(
     trip: draft.trip,
     stops: reordered,
     selectedCircuits: draft.selectedCircuits,
+    preBookedReservations: draft.preBookedReservations,
     carsRunReference: draft.carsRunReference,
     optimizationResult: draft.optimizationResult,
   );

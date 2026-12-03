@@ -23,7 +23,7 @@ void main() {
         'Cave Trail',
         scores: {
           for (final criterion in CarsCriterion.values)
-            if (criterion != CarsCriterion.weatherSuitability) criterion: 60,
+            if (criterion != CarsCriterion.weatherSuitability) criterion: 0.6,
         },
       ),
     ]);
@@ -257,6 +257,11 @@ void main() {
     await tester.tap(find.byKey(const Key('cars_select_$_recommendedId')));
     await tester.pump();
 
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('continue_cars_draft_review')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(
       tester
           .widget<FilledButton>(
@@ -273,6 +278,11 @@ void main() {
     await tester.tap(find.text('Day 2').last);
     await tester.pumpAndSettle();
 
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('continue_cars_draft_review')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(
       tester
           .widget<FilledButton>(
@@ -306,7 +316,7 @@ CarsCandidate _candidate(
   approvalStatus: 'approved',
   accreditationStatus: 'accredited',
   criterionScores:
-      scores ?? {for (final criterion in CarsCriterion.values) criterion: 80},
+      scores ?? {for (final criterion in CarsCriterion.values) criterion: 0.8},
 );
 
 DestinationRecord _destination() => const DestinationRecord(

@@ -8,11 +8,13 @@ import 'plan_results_page.dart';
 import '../../models/review.dart';
 import '../../models/destination_record.dart';
 import '../../models/itinerary_draft.dart';
+import '../../models/pre_booked_reservation.dart';
 import '../../services/destination_service.dart';
 import '../../services/local_itinerary_draft_store.dart';
 import '../../services/cars_recommendation_provider.dart';
 import '../../services/tourist_planning_profile_service.dart';
 import 'system_generated_planning_page.dart';
+import 'pre_booked_reservations_page.dart';
 
 typedef _P = AppPalette;
 
@@ -374,12 +376,23 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
         trip: trip,
         existingDraft: _manualDraft,
       );
-      setState(() => _manualDraft = draft);
       if (!mounted) return;
+      final reservations = await Navigator.of(context)
+          .push<List<PreBookedReservation>>(
+            MaterialPageRoute(
+              builder: (_) => PreBookedReservationsPage(
+                reservations: draft.preBookedReservations,
+                destinations: _records,
+              ),
+            ),
+          );
+      if (!mounted || reservations == null) return;
+      final reviewedDraft = draft.withPreBookedReservations(reservations);
+      setState(() => _manualDraft = reviewedDraft);
       await showDialog<void>(
         context: context,
         builder: (dialogContext) =>
-            _buildDraftReviewDialog(dialogContext, draft),
+            _buildDraftReviewDialog(dialogContext, reviewedDraft),
       );
     } on Object catch (error) {
       _showPlanningMessage('Could not prepare this draft: $error');
@@ -401,6 +414,7 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
               widget.carsRecommendationProvider ??
               const UnavailableCarsRecommendationProvider(),
           profileService: widget.touristPlanningProfileService,
+          destinations: _records,
         ),
       ),
     );
@@ -428,6 +442,9 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
     ItineraryDraft draft,
   ) {
     final stopsByDay = <int, List<DraftStop>>{};
+    final reservationSchedule = assessReservationOverlaps(
+      draft.preBookedReservations,
+    );
     for (final stop in draft.stops) {
       stopsByDay.putIfAbsent(stop.assignedDay ?? 1, () => []).add(stop);
     }
@@ -480,6 +497,32 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
                 'MO-GA requires active, verified database destinations with usable coordinates and visit duration. Ineligible records will be reported and will not be dropped silently.',
               ),
               const SizedBox(height: 8),
+              if (draft.preBookedReservations.isNotEmpty) ...[
+                const Text(
+                  'Pre-Booked arrangements (tourist-reported; not externally verified)',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                for (final reservation in draft.preBookedReservations)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.event_note),
+                    title: Text(reservation.nameSnapshot),
+                    subtitle: Text(
+                      '${preBookedReservationTypeLabel(reservation)} · ${preBookedScheduleLabel(reservation)}\n'
+                      '${reservation.locationSnapshot ?? 'Location unresolved'}'
+                      '${reservation.latitude == null ? ' · coordinates unresolved; route feasibility unknown' : ''}'
+                      '${reservationSchedule.knownOverlaps.any((overlap) => overlap.firstReservationId == reservation.id || overlap.secondReservationId == reservation.id) ? ' · known schedule overlap' : ''}'
+                      '${reservationSchedule.unassessedReservationIds.contains(reservation.id) ? ' · full timing unknown' : ''}',
+                    ),
+                    isThreeLine: true,
+                  ),
+                const SizedBox(height: 8),
+                const Text(
+                  'The current MO-GA does not account for these schedules. This reservation-bearing draft can be saved and reviewed, but it cannot be optimized until reservation-aware optimization is implemented.',
+                ),
+                const SizedBox(height: 8),
+              ],
               const Text(
                 'MO-GA uses the existing coordinate-based distance estimate and average speed. Trip origin and travel mode are retained in this draft but are not used for route calculation.',
               ),
@@ -503,12 +546,18 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
           label: const Text('Save on this device'),
         ),
         FilledButton.icon(
-          onPressed: () {
-            Navigator.of(dialogContext).pop();
-            _optimizeManualDraft(draft);
-          },
+          onPressed: draft.preBookedReservations.isNotEmpty
+              ? null
+              : () {
+                  Navigator.of(dialogContext).pop();
+                  _optimizeManualDraft(draft);
+                },
           icon: const Icon(Icons.auto_awesome),
-          label: const Text('Optimize with MO-GA'),
+          label: Text(
+            draft.preBookedReservations.isNotEmpty
+                ? 'Optimization unavailable with reservations'
+                : 'Optimize with MO-GA',
+          ),
         ),
       ],
     );
@@ -834,7 +883,9 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
                       key: const Key('pending_system_generated_draft'),
                       child: ListTile(
                         leading: const Icon(Icons.route_outlined),
-                        title: const Text('Reviewed system-generated itinerary'),
+                        title: const Text(
+                          'Reviewed system-generated itinerary',
+                        ),
                         subtitle: Text(
                           '${_pendingSystemGeneratedDraft!.stops.where((stop) => stop.isIncluded).length} selected destinations. Not saved or synced yet.',
                         ),
@@ -3042,7 +3093,10 @@ class _DestinationDetailSheetState extends State<_DestinationDetailSheet> {
             child: Center(
               child: Text(
                 'No reviews yet. Be the first to review!',
-                style: TextStyle(color: _P.inkSoft, fontStyle: FontStyle.italic),
+                style: TextStyle(
+                  color: _P.inkSoft,
+                  fontStyle: FontStyle.italic,
+                ),
               ),
             ),
           )
@@ -3053,7 +3107,10 @@ class _DestinationDetailSheetState extends State<_DestinationDetailSheet> {
               child: Text(
                 'Destination rating unavailable. Review entries do not provide a verified public average.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: _P.inkSoft, fontStyle: FontStyle.italic),
+                style: TextStyle(
+                  color: _P.inkSoft,
+                  fontStyle: FontStyle.italic,
+                ),
               ),
             ),
           )

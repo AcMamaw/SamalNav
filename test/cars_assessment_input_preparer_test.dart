@@ -1,14 +1,68 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:samal_nav/algorithms/cars_assessment_input_preparer.dart';
+import 'package:samal_nav/algorithms/cars_available_time_evidence.dart';
 import 'package:samal_nav/algorithms/cars_budget_assessment.dart';
 import 'package:samal_nav/algorithms/cars_engine.dart';
 import 'package:samal_nav/algorithms/cars_interest_activity_matcher.dart';
 import 'package:samal_nav/algorithms/cars_travel_assessment.dart';
 import 'package:samal_nav/models/cars_models.dart';
 import 'package:samal_nav/models/destination_record.dart';
+import 'package:samal_nav/models/itinerary_draft.dart';
 import 'package:samal_nav/services/open_weather_map_service.dart';
 
 final _now = DateTime.utc(2026, 11, 18, 4);
+
+CarsAvailableTimeEvidence availableTimeEvidence() {
+  const candidateId = 'destination-1';
+  const origin = TripOrigin(latitude: 10, longitude: 10);
+  const destinationCoordinates = TravelCoordinate(11, 11);
+  final start = DateTime.utc(2026, 11, 18);
+  return CarsAvailableTimeEvidence(
+    candidateDestinationIdentifier: candidateId,
+    selectedOrigin: origin,
+    candidateDestinationCoordinates: destinationCoordinates,
+    selectedTravelMode: PreferredTravelMode.car,
+    tripStartDate: start,
+    tripEndDate: start,
+    tripDurationDays: 1,
+    intendedVisitDayNumber: 1,
+    intendedVisitDate: start,
+    dailyAllocations: [
+      CarsDailyAvailableTimeEvidence(
+        dayNumber: 1,
+        date: start,
+        availableDuration: 240,
+        durationUnit: CarsTimeDurationUnit.minutes,
+      ),
+    ],
+    routeEvidence: CarsCandidateRouteDurationEvidence(
+      candidateDestinationIdentifier: candidateId,
+      originCoordinates: const TravelCoordinate(10, 10),
+      destinationCoordinates: destinationCoordinates,
+      travelMode: PreferredTravelMode.car,
+      duration: 25,
+      durationUnit: CarsTimeDurationUnit.minutes,
+      providerIdentifier: 'test-provider',
+      sourceReference: 'fixture:route',
+      availability: CarsTimeEvidenceAvailability.available,
+      qualification: CarsTimeEvidenceQualification.verified,
+      retrievedAt: _now,
+      validUntil: null,
+    ),
+    visitDurationEvidence: CarsCandidateVisitDurationEvidence(
+      candidateDestinationIdentifier: candidateId,
+      duration: 60,
+      durationUnit: CarsTimeDurationUnit.minutes,
+      sourceReference: 'fixture:visit',
+      availability: CarsTimeEvidenceAvailability.available,
+      qualification: CarsTimeEvidenceQualification.verified,
+      evidenceAt: _now,
+      retrievedAt: _now,
+      validUntil: null,
+    ),
+    assessedAt: _now,
+  );
+}
 
 DestinationRecord destination({
   Object? rating = 4.2,
@@ -25,6 +79,8 @@ DestinationRecord destination({
   final row = <String, dynamic>{
     'id': 'destination-1',
     'name': 'Test destination',
+    'latitude': 11,
+    'longitude': 11,
     'status': 'active',
     if (includeRating) 'rating_average': rating,
     'rating_is_verified': verified,
@@ -126,6 +182,7 @@ CarsAssessmentPreparationInput completeInput({
   weather: weather(weatherCoverage),
   budget: budgetAssessment ?? budget(BudgetAssessmentStatus.withinBudget),
   travel: travelAssessment ?? travel(),
+  availableTimeEvidence: availableTimeEvidence(),
   assessedAt: _now,
 );
 
@@ -143,7 +200,7 @@ class TestApprovedScoringPolicy implements CarsApprovedCriterionScoringPolicy {
   TestApprovedScoringPolicy({Map<CarsCriterion, double?>? outputs})
     : outputs =
           outputs ??
-          {for (final criterion in CarsCriterion.values) criterion: 70};
+          {for (final criterion in CarsCriterion.values) criterion: 0.7};
 
   @override
   String? approvedRuleReferenceFor(CarsCriterion criterion) => 'test-only rule';
@@ -172,7 +229,7 @@ void main() {
           isTrue,
         );
         expect(prepared.hasAllCriterionScores, isTrue);
-        expect(prepared.criterionScores.values.toSet(), {70.0});
+        expect(prepared.criterionScores.values.toSet(), {0.7});
         expect(
           prepared.criteria[CarsCriterion.publicDestinationRating]!.evidence,
           same(input.destination),
@@ -185,7 +242,7 @@ void main() {
           prepared
               .criteria[CarsCriterion.availableTravelTimeCompatibility]!
               .evidence,
-          same(input.travel),
+          same(input.availableTimeEvidence),
         );
       },
     );
@@ -237,6 +294,31 @@ void main() {
     );
 
     test(
+      'trip-wide route totals do not qualify candidate time compatibility',
+      () {
+        final complete = completeInput();
+        final withoutCandidateTimeEvidence = CarsAssessmentPreparationInput(
+          destination: complete.destination,
+          interestActivityMatch: complete.interestActivityMatch,
+          preferencesConfirmed: complete.preferencesConfirmed,
+          weather: complete.weather,
+          budget: complete.budget,
+          travel: complete.travel,
+          assessedAt: complete.assessedAt,
+        );
+        final prepared = const CarsAssessmentInputPreparer().prepare(
+          withoutCandidateTimeEvidence,
+        );
+        final time =
+            prepared.criteria[CarsCriterion.availableTravelTimeCompatibility]!;
+
+        expect(time.inputStatus, CarsAssessmentInputStatus.unavailable);
+        expect(time.criterionScore, isNull);
+        expect(time.evidence, isNull);
+      },
+    );
+
+    test(
       'partial inputs preserve individual states and leave missing scores null',
       () {
         final input = completeInput(
@@ -275,7 +357,7 @@ void main() {
         );
         expect(
           prepared.criterionScores[CarsCriterion.publicDestinationRating],
-          70,
+          0.7,
         );
       },
     );
@@ -315,7 +397,25 @@ void main() {
     test('activity evidence states remain distinct and unscored', () {
       final cases =
           <CarsInterestActivityMatchStatus, CarsAssessmentInputStatus>{
+            CarsInterestActivityMatchStatus.preferenceStateUnavailable:
+                CarsAssessmentInputStatus.insufficientData,
+            CarsInterestActivityMatchStatus.preferenceConfirmationUnavailable:
+                CarsAssessmentInputStatus.insufficientData,
+            CarsInterestActivityMatchStatus.unmappedActivityCategoryIdentifiers:
+                CarsAssessmentInputStatus.unsupported,
+            CarsInterestActivityMatchStatus.mappingInvalid:
+                CarsAssessmentInputStatus.invalid,
+            CarsInterestActivityMatchStatus.mappingRevoked:
+                CarsAssessmentInputStatus.unavailable,
+            CarsInterestActivityMatchStatus.activityRetrievalIncomplete:
+                CarsAssessmentInputStatus.insufficientData,
+            CarsInterestActivityMatchStatus.activityPaginationIncomplete:
+                CarsAssessmentInputStatus.insufficientData,
             CarsInterestActivityMatchStatus.activityRelationshipsIncomplete:
+                CarsAssessmentInputStatus.insufficientData,
+            CarsInterestActivityMatchStatus.activityDestinationMismatch:
+                CarsAssessmentInputStatus.invalid,
+            CarsInterestActivityMatchStatus.uncertainActivityPublication:
                 CarsAssessmentInputStatus.insufficientData,
             CarsInterestActivityMatchStatus.duplicateActivityIdentifiers:
                 CarsAssessmentInputStatus.invalid,
@@ -486,7 +586,7 @@ void main() {
           completeInput(),
           policy: TestApprovedScoringPolicy(
             outputs: {
-              for (final criterion in CarsCriterion.values) criterion: 101,
+              for (final criterion in CarsCriterion.values) criterion: 1.01,
             },
           ),
         );

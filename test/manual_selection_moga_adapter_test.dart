@@ -3,6 +3,7 @@ import 'package:samal_nav/algorithms/manual_selection_moga_adapter.dart';
 import 'package:samal_nav/algorithms/moga_engine.dart' as moga;
 import 'package:samal_nav/models/destination_record.dart';
 import 'package:samal_nav/models/itinerary_draft.dart';
+import 'package:samal_nav/models/pre_booked_reservation.dart';
 
 const _idA = '11111111-1111-4111-8111-111111111111';
 const _idB = '22222222-2222-4222-8222-222222222222';
@@ -144,6 +145,30 @@ void main() {
       expect(
         itinerary.violations.every((violation) => violation.overByHours > 0),
         isTrue,
+      );
+    });
+
+    test('rejects reservation-bearing drafts before MO-GA conversion', () {
+      final draft = _draft([_stop(_idA, order: 0)]).withPreBookedReservations([
+        PreBookedReservation(
+          type: PreBookedReservationType.activity,
+          nameSnapshot: 'Tourist-reported activity',
+          appointmentTime: ReservationAppointmentTime(
+            startsAt: DateTime.utc(2026, 12, 10, 1),
+            suppliedAs: AppointmentTimeInputKind.startOnly,
+          ),
+        ),
+      ]);
+
+      expect(
+        () => adapter.optimize(draft, configuration: configuration),
+        throwsA(
+          isA<DraftValidationException>().having(
+            (error) => error.errors.join(' '),
+            'reservation optimization guard',
+            contains('does not account for their schedules'),
+          ),
+        ),
       );
     });
 

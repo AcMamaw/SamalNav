@@ -269,6 +269,11 @@ class ManualSelectionMogaAdapter {
     ManualMogaConfiguration configuration,
   ) {
     final errors = <String>[];
+    if (draft.preBookedReservations.isNotEmpty) {
+      errors.add(
+        'This draft contains Pre-Booked reservations. The current optimizer does not account for their schedules; review the draft without optimization until reservation-aware optimization is available.',
+      );
+    }
     if (draft.method == PlanningMethod.circuitBased) {
       errors.add('Circuit-based drafts are not supported by this adapter.');
     }

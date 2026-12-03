@@ -8,8 +8,10 @@ import '../../algorithms/system_generated_draft_builder.dart';
 import '../../models/cars_models.dart';
 import '../../models/destination_record.dart';
 import '../../models/itinerary_draft.dart';
+import '../../models/pre_booked_reservation.dart';
 import '../../services/open_weather_map_service.dart';
 import 'system_generated_draft_review_page.dart';
+import 'pre_booked_reservations_page.dart';
 
 /// Lets a tourist review and select actual CARS results before optimization.
 /// Ranking, scoring, and data acquisition must happen before this page opens.
@@ -19,6 +21,9 @@ class CarsRecommendationReviewPage extends StatefulWidget {
   final Map<String, CarsPreparedAssessmentInputs> assessmentInputs;
   final TripConfiguration trip;
   final CarsRunReference carsRunReference;
+  final List<PreBookedReservation> preBookedReservations;
+  final List<DestinationRecord> destinationsForReservations;
+  final ValueChanged<List<PreBookedReservation>>? onReservationsChanged;
 
   const CarsRecommendationReviewPage({
     super.key,
@@ -27,6 +32,9 @@ class CarsRecommendationReviewPage extends StatefulWidget {
     this.assessmentInputs = const {},
     required this.trip,
     required this.carsRunReference,
+    this.preBookedReservations = const [],
+    this.destinationsForReservations = const [],
+    this.onReservationsChanged,
   });
 
   @override
@@ -39,6 +47,25 @@ class _CarsRecommendationReviewPageState
   final Set<String> _selectedIds = <String>{};
   final Map<String, int> _assignedDays = <String, int>{};
   String? _buildError;
+  late List<PreBookedReservation> _preBookedReservations = [
+    ...widget.preBookedReservations,
+  ];
+
+  Future<void> _manageReservations() async {
+    final updated = await Navigator.of(context)
+        .push<List<PreBookedReservation>>(
+          MaterialPageRoute(
+            builder: (_) => PreBookedReservationsPage(
+              reservations: _preBookedReservations,
+              destinations: widget.destinationsForReservations,
+            ),
+          ),
+        );
+    if (mounted && updated != null) {
+      setState(() => _preBookedReservations = updated);
+      widget.onReservationsChanged?.call(updated);
+    }
+  }
 
   static const _criterionLabels = <CarsCriterion, String>{
     CarsCriterion.interestActivityMatch:
@@ -75,10 +102,18 @@ class _CarsRecommendationReviewPageState
         destinations: widget.destinations,
         trip: widget.trip,
         carsRunReference: widget.carsRunReference,
+        preBookedReservations: _preBookedReservations,
       );
       final reviewed = await Navigator.of(context).push<ItineraryDraft>(
         MaterialPageRoute(
-          builder: (_) => SystemGeneratedDraftReviewPage(draft: draft),
+          builder: (_) => SystemGeneratedDraftReviewPage(
+            draft: draft,
+            destinationsForReservations: widget.destinationsForReservations,
+            onReservationsChanged: (reservations) {
+              setState(() => _preBookedReservations = reservations);
+              widget.onReservationsChanged?.call(reservations);
+            },
+          ),
         ),
       );
       if (reviewed != null && mounted) {
@@ -109,6 +144,9 @@ class _CarsRecommendationReviewPageState
         .map((item) => item.id)
         .toSet();
     final excluded = widget.ranking.excluded;
+    final reservationSchedule = assessReservationOverlaps(
+      _preBookedReservations,
+    );
 
     return Scaffold(
       appBar: AppBar(title: const Text('Review CARS recommendations')),
@@ -141,6 +179,35 @@ class _CarsRecommendationReviewPageState
               ),
             ),
             _buildTripContext(),
+            Card(
+              child: ListTile(
+                key: const Key('manage_cars_prebooked'),
+                leading: const Icon(Icons.event_note),
+                title: const Text('Pre-Booked arrangements'),
+                subtitle: Text(
+                  _preBookedReservations.isEmpty
+                      ? 'Optional · none added'
+                      : '${_preBookedReservations.length} tourist-reported arrangement(s)',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _manageReservations,
+              ),
+            ),
+            for (final reservation in _preBookedReservations)
+              ListTile(
+                key: Key('cars_prebooked_${reservation.id}'),
+                leading: const Icon(Icons.event_note),
+                title: Text(reservation.nameSnapshot),
+                subtitle: Text(
+                  '${preBookedReservationTypeLabel(reservation)} · ${preBookedScheduleLabel(reservation)}\n'
+                  '${reservation.locationSnapshot ?? 'Location unresolved'}'
+                  '${reservation.latitude == null ? ' · coordinates unresolved; route feasibility unknown' : ''}'
+                  '${reservationSchedule.knownOverlaps.any((overlap) => overlap.firstReservationId == reservation.id || overlap.secondReservationId == reservation.id) ? ' · known schedule overlap' : ''}'
+                  '${reservationSchedule.unassessedReservationIds.contains(reservation.id) ? ' · full timing unknown' : ''}\n'
+                  '$reservationVerificationLabel',
+                ),
+                isThreeLine: true,
+              ),
             const Padding(
               padding: EdgeInsets.only(top: 16, bottom: 6),
               child: Text(
@@ -226,6 +293,7 @@ class _CarsRecommendationReviewPageState
     final scores = result.criterionScores ?? const <CarsCriterion, double>{};
     final contributions =
         result.weightedContributions ?? const <CarsCriterion, double>{};
+    final recommendationScore = result.recommendationScore;
     return Card(
       child: Column(
         children: [
@@ -239,7 +307,7 @@ class _CarsRecommendationReviewPageState
             title: Text(result.destinationName),
             subtitle: Text(
               isSelectable
-                  ? 'CARS score ${result.recommendationScore?.toStringAsFixed(2) ?? 'unavailable'} / ${CarsScoreContract.maximum.toStringAsFixed(0)}'
+                  ? 'CARS score ${recommendationScore == null ? 'unavailable' : '${(recommendationScore * 100).toStringAsFixed(2)}%'}'
                   : 'This recommendation has no verified, active database destination record and cannot be selected.',
             ),
             controlAffinity: ListTileControlAffinity.leading,
@@ -254,8 +322,8 @@ class _CarsRecommendationReviewPageState
                 for (final criterion in CarsCriterion.values)
                   Text(
                     '${_criterionLabels[criterion]}: '
-                    '${scores[criterion]?.toStringAsFixed(1) ?? 'missing'}'
-                    '${contributions.containsKey(criterion) ? ' (weighted contribution ${contributions[criterion]!.toStringAsFixed(2)})' : ''}',
+                    '${scores[criterion] == null ? 'missing' : '${(scores[criterion]! * 100).toStringAsFixed(1)}%'}'
+                    '${contributions.containsKey(criterion) ? ' (weighted contribution ${(contributions[criterion]! * 100).toStringAsFixed(2)} percentage points)' : ''}',
                   ),
                 _buildAssessmentEvidence(result.destinationId),
                 if (_selectedIds.contains(result.destinationId) &&

@@ -20,8 +20,8 @@ class TouristPlanningProfileService {
 
   /// Returns null when the signed-in user's row does not exist.
   ///
-  /// Since the deployed contract has no confirmation field, every loaded
-  /// profile is explicitly reported as unconfirmed for recommendation use.
+  /// Confirmation state is accepted only from the persisted confirmation pair
+  /// parsed by [TouristPlanningProfile.fromJson].
   Future<TouristPlanningProfileSnapshot?> fetchCurrent() async {
     final userId = _requireCurrentUserId();
     final row = await _client
@@ -30,16 +30,11 @@ class TouristPlanningProfileService {
         .eq('user_id', userId)
         .maybeSingle();
     if (row == null) return null;
-    return TouristPlanningProfileSnapshot(
-      profile: TouristPlanningProfile.fromJson(row),
-      preferencesConfirmed: false,
-    );
+    return _snapshotFromRow(row);
   }
 
   /// Creates a row using database defaults only when no row exists.
-  ///
-  /// Defaults remain unconfirmed. The insert omits preference columns so the
-  /// database, rather than client assumptions, supplies its configured values.
+  /// Confirmation fields are never client supplied.
   Future<TouristPlanningProfileSnapshot> createIfMissing() async {
     final existing = await fetchCurrent();
     if (existing != null) return existing;
@@ -51,10 +46,7 @@ class TouristPlanningProfileService {
           .insert({'user_id': userId})
           .select()
           .single();
-      return TouristPlanningProfileSnapshot(
-        profile: TouristPlanningProfile.fromJson(row),
-        preferencesConfirmed: false,
-      );
+      return _snapshotFromRow(row);
     } on PostgrestException catch (error) {
       // Concurrent first-time requests can race on the unique user_id key.
       if (error.code == '23505') {
@@ -81,7 +73,10 @@ class TouristPlanningProfileService {
       throw TouristPlanningProfileValidationException(validation.errors);
     }
 
-    final updatePayload = profile.toJson()..remove('travel_mode');
+    final updatePayload = profile.toJson()
+      ..remove('travel_mode')
+      ..remove('preferences_confirmed')
+      ..remove('preferences_confirmed_at');
     try {
       final row = await _client
           .from(_table)
@@ -94,12 +89,7 @@ class TouristPlanningProfileService {
           'No accessible planning profile exists for the authenticated user.',
         );
       }
-      return TouristPlanningProfileSnapshot(
-        profile: TouristPlanningProfile.fromJson(row),
-        // No deployed confirmation field exists yet; never infer confirmation
-        // from persisted values, including values explicitly just edited.
-        preferencesConfirmed: false,
-      );
+      return _snapshotFromRow(row);
     } on PostgrestException catch (error) {
       throw TouristPlanningProfileStorageException(
         'The planning profile could not be saved (${error.code ?? 'storage error'}).',
@@ -123,6 +113,70 @@ class TouristPlanningProfileService {
     }
   }
 
+  /// Explicitly confirms that the caller has no destination-category
+  /// preferences. The RPC accepts no target user or category identifiers.
+  ///
+  /// Confirmation is reported only after the RPC succeeds and a subsequent
+  /// read verifies the persisted empty array and confirmation timestamp.
+  Future<TouristPlanningProfileSnapshot> confirmNoCategoryPreferences() async {
+    _requireCurrentUserId();
+    try {
+      await _client.rpc('confirm_no_category_preferences');
+    } on PostgrestException catch (error) {
+      throw TouristPlanningProfileStorageException(
+        'No-preference confirmation was not saved (${error.code ?? 'storage error'}).',
+      );
+    } on http.ClientException {
+      throw const TouristPlanningProfileConfirmationUnverifiedException(
+        'The confirmation request could not be verified. Reload the profile before trying again.',
+      );
+    } on SocketException {
+      throw const TouristPlanningProfileConfirmationUnverifiedException(
+        'The confirmation request could not be verified. Reload the profile before trying again.',
+      );
+    } on TimeoutException {
+      throw const TouristPlanningProfileConfirmationUnverifiedException(
+        'The confirmation request timed out. Reload the profile before trying again.',
+      );
+    }
+
+    try {
+      final snapshot = await fetchCurrent();
+      if (snapshot == null ||
+          !snapshot.preferencesConfirmed ||
+          snapshot.preferencesConfirmedAt == null ||
+          snapshot.profile.preferredCategories == null ||
+          snapshot.profile.preferredCategories!.isNotEmpty) {
+        throw const TouristPlanningProfileConfirmationUnverifiedException(
+          'The confirmation request completed, but the persisted state did not match. Reload the profile before trying again.',
+        );
+      }
+      return snapshot;
+    } on TouristPlanningProfileServiceException {
+      rethrow;
+    } on PostgrestException catch (error) {
+      throw TouristPlanningProfileConfirmationUnverifiedException(
+        'Confirmation may have been saved, but its persisted state could not be reloaded (${error.code ?? 'storage error'}). Reload the profile to verify it.',
+      );
+    } on http.ClientException {
+      throw const TouristPlanningProfileConfirmationUnverifiedException(
+        'Confirmation may have been saved, but its persisted state could not be reloaded. Reload the profile to verify it.',
+      );
+    } on SocketException {
+      throw const TouristPlanningProfileConfirmationUnverifiedException(
+        'Confirmation may have been saved, but its persisted state could not be reloaded. Reload the profile to verify it.',
+      );
+    } on TimeoutException {
+      throw const TouristPlanningProfileConfirmationUnverifiedException(
+        'Confirmation may have been saved, but its persisted state could not be reloaded. Reload the profile to verify it.',
+      );
+    } on FormatException catch (error) {
+      throw TouristPlanningProfileConfirmationUnverifiedException(
+        'Confirmation may have been saved, but its persisted profile could not be read: ${error.message}',
+      );
+    }
+  }
+
   String _requireCurrentUserId() {
     final user = _client.auth.currentUser;
     if (user == null) {
@@ -132,15 +186,26 @@ class TouristPlanningProfileService {
     }
     return user.id;
   }
+
+  TouristPlanningProfileSnapshot _snapshotFromRow(Map<String, dynamic> row) {
+    final parsed = TouristPlanningProfile.fromJson(row);
+    return TouristPlanningProfileSnapshot(
+      profile: parsed,
+      preferencesConfirmed: parsed.preferencesConfirmed,
+      preferencesConfirmedAt: parsed.preferencesConfirmedAt,
+    );
+  }
 }
 
 class TouristPlanningProfileSnapshot {
   final TouristPlanningProfile profile;
   final bool preferencesConfirmed;
+  final DateTime? preferencesConfirmedAt;
 
   const TouristPlanningProfileSnapshot({
     required this.profile,
     required this.preferencesConfirmed,
+    this.preferencesConfirmedAt,
   });
 }
 
@@ -174,4 +239,9 @@ class TouristPlanningProfileNetworkException
 class TouristPlanningProfileStorageException
     extends TouristPlanningProfileServiceException {
   const TouristPlanningProfileStorageException(super.message);
+}
+
+class TouristPlanningProfileConfirmationUnverifiedException
+    extends TouristPlanningProfileServiceException {
+  const TouristPlanningProfileConfirmationUnverifiedException(super.message);
 }
