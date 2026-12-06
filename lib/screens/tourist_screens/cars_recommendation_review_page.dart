@@ -10,6 +10,7 @@ import '../../models/destination_record.dart';
 import '../../models/itinerary_draft.dart';
 import '../../models/pre_booked_reservation.dart';
 import '../../services/open_weather_map_service.dart';
+import '../../services/establishment_directory_repository.dart';
 import 'system_generated_draft_review_page.dart';
 import 'pre_booked_reservations_page.dart';
 
@@ -24,6 +25,7 @@ class CarsRecommendationReviewPage extends StatefulWidget {
   final List<PreBookedReservation> preBookedReservations;
   final List<DestinationRecord> destinationsForReservations;
   final ValueChanged<List<PreBookedReservation>>? onReservationsChanged;
+  final EstablishmentDirectoryRepository establishmentDirectoryRepository;
 
   const CarsRecommendationReviewPage({
     super.key,
@@ -35,6 +37,8 @@ class CarsRecommendationReviewPage extends StatefulWidget {
     this.preBookedReservations = const [],
     this.destinationsForReservations = const [],
     this.onReservationsChanged,
+    this.establishmentDirectoryRepository =
+        const UnconfiguredEstablishmentDirectoryRepository(),
   });
 
   @override
@@ -58,6 +62,8 @@ class _CarsRecommendationReviewPageState
             builder: (_) => PreBookedReservationsPage(
               reservations: _preBookedReservations,
               destinations: widget.destinationsForReservations,
+              establishmentDirectoryRepository:
+                  widget.establishmentDirectoryRepository,
             ),
           ),
         );

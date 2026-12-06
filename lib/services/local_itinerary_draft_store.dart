@@ -4,6 +4,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/destination_record.dart';
+import '../models/draft_persistence_status.dart';
 import '../models/itinerary_draft.dart';
 import '../models/pre_booked_reservation.dart';
 import '../models/price_info.dart';
@@ -30,7 +31,10 @@ class LocalItineraryDraftStore {
         ownerId: Supabase.instance.client.auth.currentUser?.id,
       );
 
-  Future<void> saveDraft(ItineraryDraft draft, {DateTime? savedAt}) async {
+  Future<DraftPersistenceStatus> saveDraft(
+    ItineraryDraft draft, {
+    DateTime? savedAt,
+  }) async {
     final supportedStage = switch (draft.method) {
       PlanningMethod.manualSelection ||
       PlanningMethod.circuitBased => draft.stage == DraftStage.draftReview,
@@ -72,6 +76,7 @@ class LocalItineraryDraftStore {
       'draft': _draftToJson(draft),
     };
     await _box.put('$_keyPrefix${draft.id}', jsonEncode(record));
+    return DraftPersistenceStatus.savedLocally;
   }
 
   List<ItineraryDraft> readDrafts() {
@@ -576,5 +581,29 @@ class LocalItineraryDraftStore {
       }
     }
     throw FormatException('$label contains an unknown value: $value.');
+  }
+}
+
+/// Shared versioned payload codec for local and server draft repositories.
+///
+/// Version 1 is the representation already used by the Hive store. Keeping
+/// both storage paths on this codec preserves legacy local drafts and avoids
+/// maintaining a second Pre-Booked or circuit serializer.
+class ItineraryDraftJsonCodec {
+  static const int currentVersion = LocalItineraryDraftStore.formatVersion;
+
+  const ItineraryDraftJsonCodec._();
+
+  static Map<String, Object?> encode(ItineraryDraft draft) =>
+      LocalItineraryDraftStore._draftToJson(draft);
+
+  static ItineraryDraft decode(
+    Map<String, dynamic> json, {
+    required int version,
+  }) {
+    if (version != currentVersion) {
+      throw FormatException('Unsupported itinerary draft version: $version.');
+    }
+    return LocalItineraryDraftStore._draftFromJson(json);
   }
 }

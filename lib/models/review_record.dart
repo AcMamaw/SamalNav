@@ -20,7 +20,8 @@ class ReviewRecord {
   });
 
   factory ReviewRecord.fromJson(Map<String, dynamic> json) {
-    final profile = json['profiles'] as Map<String, dynamic>?;
+    final profile =
+        (json['public_profiles'] ?? json['profiles']) as Map<String, dynamic>?;
     return ReviewRecord(
       id: json['id'] as String,
       touristId: json['tourist_id'] as String,

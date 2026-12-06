@@ -1,7 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/destination_record.dart';
 import '../models/location_verification.dart';
-import 'audit_service.dart';
 
 class AdministratorService {
   static SupabaseClient get _client => Supabase.instance.client;
@@ -14,16 +13,18 @@ class AdministratorService {
         .toList();
   }
 
-  static Future<void> setDestinationActive(String id, bool isActive) async {
-    final status = isActive ? 'active' : 'inactive';
-    await _client.from('destinations').update({
-      'status': status,
-      'is_active': isActive,
-    }).eq('id', id);
-    await AuditService.log(
-      'UPDATE',
-      '${isActive ? 'Activated' : 'Deactivated'} destination $id',
-      targetId: id,
+  static Future<void> setDestinationActive(
+    String id,
+    bool isActive, {
+    required String reason,
+  }) async {
+    await _client.rpc(
+      'admin_set_destination_active',
+      params: {
+        'p_destination_id': id,
+        'p_is_active': isActive,
+        'p_reason': reason.trim(),
+      },
     );
   }
 
@@ -35,48 +36,43 @@ class AdministratorService {
         .order('created_at', ascending: false);
 
     return (data as List)
-        .map((row) => LocationVerification.fromJson(row as Map<String, dynamic>))
+        .map(
+          (row) => LocationVerification.fromJson(row as Map<String, dynamic>),
+        )
         .toList();
   }
 
-  static Future<void> approveVerification(LocationVerification item) async {
-    final userId = _client.auth.currentUser?.id;
-    await _client.from('location_verifications').update({
-      'status': 'approved',
-      'reviewed_by': userId,
-      'reviewed_at': DateTime.now().toIso8601String(),
-    }).eq('id', item.id);
-
-    final inserted = await _client.from('destinations').insert({
-      'name': item.name,
-      'location': item.address,
-      'description': 'Verified destination in Samal Island.',
-      'lat': item.lat,
-      'lng': item.lng,
-      'category': item.category,
-      'status': 'active',
-      'is_active': true,
-      'is_verified': true,
-    }).select('id').single();
-
-    await AuditService.log('VERIFY', 'Verified location: ${item.name}', targetId: inserted['id'] as String);
+  static Future<void> approveVerification(
+    LocationVerification item, {
+    required String reason,
+  }) async {
+    await _client.rpc(
+      'approve_location_verification',
+      params: {'p_verification_id': item.id, 'p_reason': reason.trim()},
+    );
   }
 
-  static Future<void> rejectVerification(LocationVerification item) async {
-    final userId = _client.auth.currentUser?.id;
-    await _client.from('location_verifications').update({
-      'status': 'rejected',
-      'reviewed_by': userId,
-      'reviewed_at': DateTime.now().toIso8601String(),
-    }).eq('id', item.id);
-
-    await AuditService.log('VERIFY', 'Rejected location: ${item.name}', targetId: item.id);
+  static Future<void> rejectVerification(
+    LocationVerification item, {
+    required String reason,
+  }) async {
+    await _client.rpc(
+      'reject_location_verification',
+      params: {'p_verification_id': item.id, 'p_reason': reason.trim()},
+    );
   }
 
   static Future<Map<String, int>> getReportStats() async {
-    final destinations = await _client.from('destinations').select('status, is_active, is_verified');
-    final establishments = await _client.from('establishments').select('is_verified');
-    final pending = await _client.from('location_verifications').select('id').eq('status', 'pending');
+    final destinations = await _client
+        .from('destinations')
+        .select('status, is_active, is_verified');
+    final establishments = await _client
+        .from('establishments')
+        .select('is_verified');
+    final pending = await _client
+        .from('location_verifications')
+        .select('id')
+        .eq('status', 'pending');
     final reservations = await _client.from('reservations').select('id');
     final events = await _client.from('events').select('id');
 
@@ -109,7 +105,7 @@ class AdministratorService {
   static Future<List<Map<String, dynamic>>> getEvents() async {
     final data = await _client
         .from('events')
-        .select('*, profiles(display_name)')
+        .select('*, public_profiles(display_name)')
         .order('event_date', ascending: true);
     return (data as List).cast<Map<String, dynamic>>();
   }

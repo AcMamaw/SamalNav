@@ -11,6 +11,7 @@ class RoleDashboardShell extends StatefulWidget {
   final List<RoleNavItem> navItems;
   final List<Widget> pages;
   final String subtitle;
+  final Widget? headerControl;
 
   const RoleDashboardShell({
     super.key,
@@ -18,6 +19,7 @@ class RoleDashboardShell extends StatefulWidget {
     required this.navItems,
     required this.pages,
     required this.subtitle,
+    this.headerControl,
   });
 
   @override
@@ -76,6 +78,7 @@ class _RoleDashboardShellState extends State<RoleDashboardShell> {
           ],
         ),
         actions: [
+          if (widget.headerControl != null) widget.headerControl!,
           Container(
             margin: const EdgeInsets.only(right: 8),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -101,7 +104,10 @@ class _RoleDashboardShellState extends State<RoleDashboardShell> {
                 ? const SizedBox(
                     width: 18,
                     height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
                   )
                 : const Icon(Icons.logout_rounded),
           ),
@@ -111,10 +117,7 @@ class _RoleDashboardShellState extends State<RoleDashboardShell> {
         children: [
           if (isWide) _buildSideNav(),
           Expanded(
-            child: IndexedStack(
-              index: _selectedIndex,
-              children: widget.pages,
-            ),
+            child: IndexedStack(index: _selectedIndex, children: widget.pages),
           ),
         ],
       ),
@@ -153,7 +156,10 @@ class _RoleDashboardShellState extends State<RoleDashboardShell> {
                 borderRadius: BorderRadius.circular(14),
                 onTap: () => setState(() => _selectedIndex = i),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
                   child: Row(
                     children: [
                       Icon(
@@ -167,7 +173,9 @@ class _RoleDashboardShellState extends State<RoleDashboardShell> {
                           item.label,
                           style: TextStyle(
                             color: selected ? _P.deepNavy : _P.inkSoft,
-                            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                            fontWeight: selected
+                                ? FontWeight.w700
+                                : FontWeight.w500,
                             fontSize: 13.5,
                           ),
                         ),

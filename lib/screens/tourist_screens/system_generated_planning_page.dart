@@ -6,6 +6,7 @@ import '../../models/pre_booked_reservation.dart';
 import '../../services/cars_recommendation_provider.dart';
 import '../../services/tourist_planning_profile_service.dart';
 import '../../services/tourist_planning_profile_trip_adapter.dart';
+import '../../services/establishment_directory_repository.dart';
 import 'cars_recommendation_review_page.dart';
 import 'planning_preferences_page.dart';
 import 'pre_booked_reservations_page.dart';
@@ -19,6 +20,7 @@ class SystemGeneratedPlanningPage extends StatefulWidget {
   final CarsRecommendationProvider provider;
   final TouristPlanningProfileService? profileService;
   final List<DestinationRecord> destinations;
+  final EstablishmentDirectoryRepository establishmentDirectoryRepository;
 
   const SystemGeneratedPlanningPage({
     super.key,
@@ -26,6 +28,8 @@ class SystemGeneratedPlanningPage extends StatefulWidget {
     this.provider = const UnavailableCarsRecommendationProvider(),
     this.profileService,
     this.destinations = const [],
+    this.establishmentDirectoryRepository =
+        const UnconfiguredEstablishmentDirectoryRepository(),
   });
 
   @override
@@ -52,6 +56,8 @@ class _SystemGeneratedPlanningPageState
             builder: (_) => PreBookedReservationsPage(
               reservations: _preBookedReservations,
               destinations: widget.destinations,
+              establishmentDirectoryRepository:
+                  widget.establishmentDirectoryRepository,
             ),
           ),
         );
@@ -135,6 +141,8 @@ class _SystemGeneratedPlanningPageState
             carsRunReference: package.runReference,
             preBookedReservations: _preBookedReservations,
             destinationsForReservations: widget.destinations,
+            establishmentDirectoryRepository:
+                widget.establishmentDirectoryRepository,
             onReservationsChanged: (reservations) {
               setState(() => _preBookedReservations = reservations);
             },

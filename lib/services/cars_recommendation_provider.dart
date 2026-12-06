@@ -84,6 +84,53 @@ abstract interface class CarsRecommendationAssessmentSource {
   );
 }
 
+/// Reusable boundary from criterion evidence to the fixed six-key CARS input.
+/// It keeps unavailable criteria present with null scores and rejects malformed
+/// score/status combinations before the ranker can receive them.
+class CarsRecommendationEvidenceAssembly {
+  final CarsAssessmentInputPreparer preparer;
+  final CarsCriterionScoringPolicyApplier scoringPolicyApplier;
+
+  const CarsRecommendationEvidenceAssembly({
+    this.preparer = const CarsAssessmentInputPreparer(),
+    this.scoringPolicyApplier = const CarsCriterionScoringPolicyApplier(),
+  });
+
+  CarsPreparedAssessmentInputs assemble(
+    CarsAssessmentPreparationInput input, {
+    required CarsApprovedCriterionScoringPolicy? scoringPolicy,
+  }) {
+    final prepared = scoringPolicyApplier.apply(
+      preparer.prepare(input),
+      policy: scoringPolicy,
+    );
+    if (prepared.destinationId != input.destination.id ||
+        prepared.criteria.length != CarsCriterion.values.length ||
+        !CarsCriterion.values.every(prepared.criteria.containsKey)) {
+      throw const CarsRecommendationUnavailableException(
+        'The evidence assembly did not produce exactly one input for every '
+        'approved CARS criterion and destination.',
+      );
+    }
+    for (final criterion in CarsCriterion.values) {
+      final item = prepared.criteria[criterion]!;
+      if (item.criterion != criterion ||
+          (item.criterionScore != null &&
+              (item.inputStatus != CarsAssessmentInputStatus.available ||
+                  item.scoreStatus != CarsScorePreparationStatus.available ||
+                  item.approvedRuleReference?.trim().isNotEmpty != true ||
+                  !CarsScoreContract.accepts(item.criterionScore!))) ||
+          (item.scoreStatus == CarsScorePreparationStatus.available &&
+              item.criterionScore == null)) {
+        throw CarsRecommendationUnavailableException(
+          'The ${criterion.name} evidence result violates the score assembly contract.',
+        );
+      }
+    }
+    return prepared;
+  }
+}
+
 /// Connects assessment-source output -> evidence preparation -> optional
 /// approved scoring policy -> eligibility and existing CARS ranker. With no
 /// policy, every numeric criterion score remains null, so eligible candidates
@@ -93,6 +140,7 @@ class PreparedCarsRecommendationProvider implements CarsRecommendationProvider {
   final CarsRecommendationEngine engine;
   final CarsAssessmentInputPreparer preparer;
   final CarsCriterionScoringPolicyApplier scoringPolicyApplier;
+  final CarsRecommendationEvidenceAssembly evidenceAssembly;
   final CarsApprovedCriterionScoringPolicy? scoringPolicy;
   final String Function() createRunId;
 
@@ -103,7 +151,11 @@ class PreparedCarsRecommendationProvider implements CarsRecommendationProvider {
     this.scoringPolicyApplier = const CarsCriterionScoringPolicyApplier(),
     this.scoringPolicy,
     String Function()? createRunId,
-  }) : createRunId = createRunId ?? _newUuid;
+  }) : evidenceAssembly = CarsRecommendationEvidenceAssembly(
+         preparer: preparer,
+         scoringPolicyApplier: scoringPolicyApplier,
+       ),
+       createRunId = createRunId ?? _newUuid;
 
   @override
   Future<CarsRecommendationPackage> recommend(TripConfiguration trip) async {
@@ -120,9 +172,9 @@ class PreparedCarsRecommendationProvider implements CarsRecommendationProvider {
           'The CARS source returned an empty or duplicate destination identity.',
         );
       }
-      final prepared = scoringPolicyApplier.apply(
-        preparer.prepare(raw),
-        policy: scoringPolicy,
+      final prepared = evidenceAssembly.assemble(
+        raw,
+        scoringPolicy: scoringPolicy,
       );
       final eligibility = record.eligibility;
       candidates.add(

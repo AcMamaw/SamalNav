@@ -6,6 +6,10 @@ import 'config/supabase_config.dart';
 import 'screens/auth_screens/mainlanding.dart';
 import 'screens/auth_screens/login_page.dart';
 import 'screens/auth_screens/register_page.dart';
+import 'screens/auth_screens/complete_social_profile_page.dart';
+import 'screens/auth_screens/email_verification_page.dart';
+import 'screens/auth_screens/admin_mfa_page.dart';
+import 'screens/auth_screens/password_recovery_page.dart';
 import 'screens/auth_screens/management_login_page.dart';
 import 'services/establishment_dashboard.dart';
 import 'screens/admin_screens/administrator_dashboard.dart';
@@ -55,6 +59,28 @@ class SamalNavApp extends StatelessWidget {
             break;
           case AppRoutes.register:
             page = const RegisterPage();
+            break;
+          case AppRoutes.completeProfile:
+            page = const CompleteSocialProfilePage();
+            break;
+          case AppRoutes.verifyEmail:
+            final args = settings.arguments as Map<String, Object?>?;
+            page = EmailVerificationPage(
+              email: args?['email'] as String? ?? '',
+              resendCooldown: args?['resendCooldown'] as bool? ?? false,
+            );
+            break;
+          case AppRoutes.adminMfa:
+            page = const AdminMfaPage();
+            break;
+          case AppRoutes.passwordRecovery:
+            final args = settings.arguments as Map<String, Object?>?;
+            page = PasswordRecoveryPage(
+              initialEmail: args?['email'] as String? ?? '',
+            );
+            break;
+          case AppRoutes.loginCallback:
+            page = const LoginPage();
             break;
           case AppRoutes.managementLogin: // NEW
             page = const ManagementLoginPage();

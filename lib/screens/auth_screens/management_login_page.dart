@@ -35,7 +35,10 @@ class _ManagementLoginPageState extends State<ManagementLoginPage> {
       SnackBar(
         content: Text(
           msg,
-          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+          style: const TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.w600,
+          ),
         ),
         backgroundColor: isError ? Colors.redAccent : Colors.green.shade600,
         behavior: SnackBarBehavior.floating,
@@ -70,10 +73,13 @@ class _ManagementLoginPageState extends State<ManagementLoginPage> {
         return;
       }
 
-      await AuditService.log('LOGIN', '${role.label} signed in (management portal)');
+      await AuditService.log(
+        'LOGIN',
+        '${role.label} signed in (management portal)',
+      );
 
       if (!mounted) return;
-      Navigator.of(context).pushReplacementNamed(RoleService.homeRouteFor(role));
+      await RoleService.routeToRoleHome(context, role);
     } on AuthException catch (error) {
       _showSnack(error.message, isError: true);
     } catch (error) {
@@ -102,14 +108,25 @@ class _ManagementLoginPageState extends State<ManagementLoginPage> {
                     decoration: BoxDecoration(
                       color: Colors.white.withValues(alpha: 0.08),
                       shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.2), width: 1.5),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.2),
+                        width: 1.5,
+                      ),
                     ),
-                    child: const Icon(Icons.admin_panel_settings_rounded, color: Colors.white, size: 44),
+                    child: const Icon(
+                      Icons.admin_panel_settings_rounded,
+                      color: Colors.white,
+                      size: 44,
+                    ),
                   ),
                   const SizedBox(height: 20),
                   const Text(
                     'Management Portal',
-                    style: TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w800),
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                   const SizedBox(height: 6),
                   const Text(
@@ -124,7 +141,9 @@ class _ManagementLoginPageState extends State<ManagementLoginPage> {
                     decoration: BoxDecoration(
                       color: Colors.white.withValues(alpha: 0.06),
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.15),
+                      ),
                     ),
                     child: Form(
                       key: _formKey,
@@ -134,7 +153,10 @@ class _ManagementLoginPageState extends State<ManagementLoginPage> {
                             controller: _emailController,
                             keyboardType: TextInputType.emailAddress,
                             style: const TextStyle(color: Colors.white),
-                            decoration: _decoration('Work Email', Icons.email_outlined),
+                            decoration: _decoration(
+                              'Work Email',
+                              Icons.email_outlined,
+                            ),
                             validator: (v) => (v == null || v.trim().isEmpty)
                                 ? 'Please enter your email'
                                 : null,
@@ -144,17 +166,28 @@ class _ManagementLoginPageState extends State<ManagementLoginPage> {
                             controller: _passwordController,
                             obscureText: _obscurePassword,
                             style: const TextStyle(color: Colors.white),
-                            decoration: _decoration('Password', Icons.lock_outline_rounded).copyWith(
-                              suffixIcon: IconButton(
-                                onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-                                icon: Icon(
-                                  _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                                  color: Colors.white54,
+                            decoration:
+                                _decoration(
+                                  'Password',
+                                  Icons.lock_outline_rounded,
+                                ).copyWith(
+                                  suffixIcon: IconButton(
+                                    onPressed: () => setState(
+                                      () =>
+                                          _obscurePassword = !_obscurePassword,
+                                    ),
+                                    icon: Icon(
+                                      _obscurePassword
+                                          ? Icons.visibility_off_outlined
+                                          : Icons.visibility_outlined,
+                                      color: Colors.white54,
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ),
                             validator: (v) {
-                              if (v == null || v.isEmpty) return 'Please enter your password';
+                              if (v == null || v.isEmpty) {
+                                return 'Please enter your password';
+                              }
                               if (v.length < 6) return 'Minimum 6 characters';
                               return null;
                             },
@@ -167,16 +200,29 @@ class _ManagementLoginPageState extends State<ManagementLoginPage> {
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: Colors.white,
                                 foregroundColor: const Color(0xFF0D1B2A),
-                                padding: const EdgeInsets.symmetric(vertical: 16),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(50)),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 16,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(50),
+                                ),
                               ),
                               child: _isLoading
                                   ? const SizedBox(
                                       height: 20,
                                       width: 20,
-                                      child: CircularProgressIndicator(strokeWidth: 2.5, color: Color(0xFF0D1B2A)),
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.5,
+                                        color: Color(0xFF0D1B2A),
+                                      ),
                                     )
-                                  : const Text('Sign In', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                                  : const Text(
+                                      'Sign In',
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
                             ),
                           ),
                         ],
@@ -186,7 +232,10 @@ class _ManagementLoginPageState extends State<ManagementLoginPage> {
 
                   const SizedBox(height: 28),
                   TextButton(
-                    onPressed: () => Navigator.pushReplacementNamed(context, AppRoutes.login),
+                    onPressed: () => Navigator.pushReplacementNamed(
+                      context,
+                      AppRoutes.login,
+                    ),
                     child: const Text(
                       'Not staff? Go to Tourist Sign In',
                       style: TextStyle(color: Colors.white60),
@@ -211,7 +260,10 @@ class _ManagementLoginPageState extends State<ManagementLoginPage> {
       fillColor: Colors.white.withValues(alpha: 0.06),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.2), width: 1.2),
+        borderSide: BorderSide(
+          color: Colors.white.withValues(alpha: 0.2),
+          width: 1.2,
+        ),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),

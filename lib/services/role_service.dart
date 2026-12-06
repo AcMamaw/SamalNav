@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../config/routes.dart';
 import '../models/app_role.dart';
+import 'admin_mfa_service.dart';
 
 class RoleService {
   static SupabaseClient get _client => Supabase.instance.client;
@@ -35,14 +36,8 @@ class RoleService {
       if (data != null && data['role'] != null) {
         return AppRole.fromString(data['role'] as String?);
       }
-
-      // Fallback: auth user metadata (useful during onboarding)
-      final metaRole = user.userMetadata?['role'] as String?;
-      if (metaRole != null) {
-        return AppRole.fromString(metaRole);
-      }
     } catch (_) {
-      // profiles.role column may not exist yet — default to tourist
+      // A role is trusted only when it comes from the protected profile row.
     }
 
     return AppRole.tourist;
@@ -53,13 +48,55 @@ class RoleService {
     required String userId,
     required String email,
     required String displayName,
+    required String username,
   }) async {
     await _client.from('profiles').upsert({
       'id': userId,
       'email': email,
       'display_name': displayName,
-      'role': AppRole.tourist.value,
+      'username': username,
     });
+  }
+
+  static Future<bool> currentUserHasUsername() async {
+    final user = _client.auth.currentUser;
+    if (user == null) return false;
+    final row = await _client
+        .from('profiles')
+        .select('username')
+        .eq('id', user.id)
+        .maybeSingle();
+    return (row?['username'] as String?)?.trim().isNotEmpty ?? false;
+  }
+
+  static Future<void> routeToRoleHome(
+    BuildContext context,
+    AppRole role,
+  ) async {
+    if (!context.mounted) return;
+    if (role == AppRole.administrator || role == AppRole.superAdmin) {
+      try {
+        final gate = await AdminMfaService.supabase().inspect();
+        if (!context.mounted) return;
+        if (gate.disposition != AdminMfaDisposition.permitted) {
+          Navigator.of(
+            context,
+          ).pushNamedAndRemoveUntil(AppRoutes.adminMfa, (_) => false);
+          return;
+        }
+      } catch (_) {
+        if (!context.mounted) return;
+        Navigator.of(
+          context,
+        ).pushNamedAndRemoveUntil(AppRoutes.adminMfa, (_) => false);
+        return;
+      }
+    }
+    if (context.mounted) {
+      Navigator.of(
+        context,
+      ).pushNamedAndRemoveUntil(homeRouteFor(role), (_) => false);
+    }
   }
 
   /// Redirect if the current user does not have one of [allowedRoles].
@@ -70,16 +107,34 @@ class RoleService {
     final role = await fetchCurrentUserRole();
     if (!allowedRoles.contains(role) && context.mounted) {
       Navigator.of(context).pushReplacementNamed(homeRouteFor(role));
+      return;
+    }
+    if ((role == AppRole.administrator || role == AppRole.superAdmin) &&
+        context.mounted) {
+      try {
+        final gate = await AdminMfaService.supabase().inspect();
+        if (gate.disposition != AdminMfaDisposition.permitted &&
+            context.mounted) {
+          Navigator.of(
+            context,
+          ).pushNamedAndRemoveUntil(AppRoutes.adminMfa, (_) => false);
+        }
+      } catch (_) {
+        if (context.mounted) {
+          Navigator.of(
+            context,
+          ).pushNamedAndRemoveUntil(AppRoutes.adminMfa, (_) => false);
+        }
+      }
     }
   }
 
   static Future<void> signOutAndGoLanding(BuildContext context) async {
     await _client.auth.signOut();
     if (context.mounted) {
-      Navigator.of(context).pushNamedAndRemoveUntil(
-        AppRoutes.landing,
-        (route) => false,
-      );
+      Navigator.of(
+        context,
+      ).pushNamedAndRemoveUntil(AppRoutes.landing, (route) => false);
     }
   }
 }

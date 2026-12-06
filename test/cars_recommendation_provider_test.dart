@@ -291,6 +291,24 @@ TripConfiguration _trip() => TripConfiguration(
 void main() {
   group('PreparedCarsRecommendationProvider', () {
     test(
+      'evidence assembly preserves exactly six criteria without imputation',
+      () {
+        final prepared = const CarsRecommendationEvidenceAssembly().assemble(
+          _input(),
+          scoringPolicy: null,
+        );
+
+        expect(prepared.criteria.keys.toSet(), CarsCriterion.values.toSet());
+        expect(
+          prepared.criterionScores.keys.toSet(),
+          CarsCriterion.values.toSet(),
+        );
+        expect(prepared.criterionScores.values, everyElement(isNull));
+        expect(prepared.hasAllCriterionScores, isFalse);
+      },
+    );
+
+    test(
       'prepares evidence and preserves the trip without inventing scores',
       () async {
         final input = _input();

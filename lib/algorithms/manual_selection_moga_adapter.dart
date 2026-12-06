@@ -274,9 +274,6 @@ class ManualSelectionMogaAdapter {
         'This draft contains Pre-Booked reservations. The current optimizer does not account for their schedules; review the draft without optimization until reservation-aware optimization is available.',
       );
     }
-    if (draft.method == PlanningMethod.circuitBased) {
-      errors.add('Circuit-based drafts are not supported by this adapter.');
-    }
     if (draft.method == PlanningMethod.systemGenerated &&
         draft.carsRunReference == null) {
       errors.add('System-generated draft has no CARS run reference.');

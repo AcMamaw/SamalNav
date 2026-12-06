@@ -26,7 +26,8 @@ class PaymentRecord {
   });
 
   factory PaymentRecord.fromJson(Map<String, dynamic> json) {
-    final profile = json['profiles'] as Map<String, dynamic>?;
+    final profile =
+        (json['public_profiles'] ?? json['profiles']) as Map<String, dynamic>?;
     return PaymentRecord(
       id: json['id'] as String,
       reservationId: json['reservation_id'] as String?,
@@ -36,7 +37,9 @@ class PaymentRecord {
       status: json['status'] as String,
       paymentMethod: json['payment_method'] as String?,
       paymongoReference: json['paymongo_reference'] as String?,
-      paidAt: json['paid_at'] != null ? DateTime.parse(json['paid_at'] as String) : null,
+      paidAt: json['paid_at'] != null
+          ? DateTime.parse(json['paid_at'] as String)
+          : null,
       createdAt: DateTime.parse(json['created_at'] as String),
       touristName: profile?['display_name'] as String?,
     );

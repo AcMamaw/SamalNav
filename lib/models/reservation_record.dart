@@ -24,7 +24,8 @@ class ReservationRecord {
   });
 
   factory ReservationRecord.fromJson(Map<String, dynamic> json) {
-    final profile = json['profiles'] as Map<String, dynamic>?;
+    final profile =
+        (json['public_profiles'] ?? json['profiles']) as Map<String, dynamic>?;
     return ReservationRecord(
       id: json['id'] as String,
       establishmentId: json['establishment_id'] as String,

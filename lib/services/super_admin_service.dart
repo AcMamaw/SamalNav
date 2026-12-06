@@ -24,7 +24,9 @@ class SuperAdminService {
     return counts;
   }
 
-  static Future<List<AuditLogRecord>> getRecentActivity({int limit = 20}) async {
+  static Future<List<AuditLogRecord>> getRecentActivity({
+    int limit = 20,
+  }) async {
     return AuditService.fetchLogs(limit: limit);
   }
 
@@ -43,9 +45,19 @@ class SuperAdminService {
         .toList();
   }
 
-  static Future<void> updateUserRole(String userId, AppRole role) async {
-    await _client.from('profiles').update({'role': role.value}).eq('id', userId);
-    await AuditService.log('ROLE', 'Assigned role ${role.value} to user $userId');
+  static Future<void> updateUserRole(
+    String userId,
+    AppRole role, {
+    required String reason,
+  }) async {
+    await _client.rpc(
+      'admin_assign_user_role',
+      params: {
+        'p_user_id': userId,
+        'p_role': role.value,
+        'p_reason': reason.trim(),
+      },
+    );
   }
 
   static Future<bool> getMaintenanceMode() async {
@@ -76,8 +88,11 @@ class SuperAdminService {
 
   static Future<int> getActionsTodayCount() async {
     final today = DateTime.now();
-    final start =
-        DateTime(today.year, today.month, today.day).toIso8601String();
+    final start = DateTime(
+      today.year,
+      today.month,
+      today.day,
+    ).toIso8601String();
 
     final data = await _client
         .from('audit_logs')

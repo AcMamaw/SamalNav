@@ -22,10 +22,7 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      RoleService.guardRoute(
-        context,
-        allowedRoles: const [AppRole.superAdmin],
-      );
+      RoleService.guardRoute(context, allowedRoles: const [AppRole.superAdmin]);
     });
   }
 
@@ -90,18 +87,20 @@ class _ActivityTabState extends State<_ActivityTab> {
   }
 
   Color _roleColor(String? role) => switch (role) {
-        'tourist' => _P.blue,
-        'establishment' => const Color(0xFF43A047),
-        'administrator' => const Color(0xFFFFA726),
-        'super_admin' => Colors.redAccent,
-        _ => _P.inkSoft,
-      };
+    'tourist' => _P.blue,
+    'establishment' => const Color(0xFF43A047),
+    'administrator' => const Color(0xFFFFA726),
+    'super_admin' => Colors.redAccent,
+    _ => _P.inkSoft,
+  };
 
   String _roleLabel(String? role) => AppRole.fromString(role).label;
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator(color: _P.blue));
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator(color: _P.blue));
+    }
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -117,11 +116,17 @@ class _ActivityTabState extends State<_ActivityTab> {
               children: [
                 const Text(
                   'Monitor User Activities',
-                  style: TextStyle(color: _P.deepNavy, fontSize: 24, fontWeight: FontWeight.w900),
+                  style: TextStyle(
+                    color: _P.deepNavy,
+                    fontSize: 24,
+                    fontWeight: FontWeight.w900,
+                  ),
                 ),
                 const SizedBox(height: 20),
                 GridView.count(
-                  crossAxisCount: MediaQuery.of(context).size.width > 600 ? 4 : 2,
+                  crossAxisCount: MediaQuery.of(context).size.width > 600
+                      ? 4
+                      : 2,
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   mainAxisSpacing: 10,
@@ -174,7 +179,11 @@ class _ActivityTabState extends State<_ActivityTab> {
                         children: [
                           CircleAvatar(
                             backgroundColor: color.withValues(alpha: 0.12),
-                            child: Icon(Icons.person_rounded, color: color, size: 18),
+                            child: Icon(
+                              Icons.person_rounded,
+                              color: color,
+                              size: 18,
+                            ),
                           ),
                           const SizedBox(width: 14),
                           Expanded(
@@ -185,28 +194,53 @@ class _ActivityTabState extends State<_ActivityTab> {
                                   children: [
                                     Text(
                                       a.userEmail ?? 'System',
-                                      style: const TextStyle(color: _P.deepNavy, fontWeight: FontWeight.w700, fontSize: 13),
+                                      style: const TextStyle(
+                                        color: _P.deepNavy,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 13,
+                                      ),
                                     ),
                                     const SizedBox(width: 8),
                                     if (a.userRole != null)
                                       Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 2,
+                                        ),
                                         decoration: BoxDecoration(
                                           color: color.withValues(alpha: 0.1),
-                                          borderRadius: BorderRadius.circular(10),
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
                                         ),
                                         child: Text(
                                           _roleLabel(a.userRole),
-                                          style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.w700),
+                                          style: TextStyle(
+                                            color: color,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                          ),
                                         ),
                                       ),
                                   ],
                                 ),
-                                Text(a.description, style: const TextStyle(color: _P.inkSoft, fontSize: 12)),
+                                Text(
+                                  a.description,
+                                  style: const TextStyle(
+                                    color: _P.inkSoft,
+                                    fontSize: 12,
+                                  ),
+                                ),
                               ],
                             ),
                           ),
-                          Text(formatTimeAgo(a.createdAt), style: const TextStyle(color: _P.inkSoft, fontSize: 11)),
+                          Text(
+                            formatTimeAgo(a.createdAt),
+                            style: const TextStyle(
+                              color: _P.inkSoft,
+                              fontSize: 11,
+                            ),
+                          ),
                         ],
                       ),
                     );
@@ -252,7 +286,9 @@ class _MaintenanceTabState extends State<_MaintenanceTab> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator(color: _P.blue));
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator(color: _P.blue));
+    }
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
@@ -264,15 +300,24 @@ class _MaintenanceTabState extends State<_MaintenanceTab> {
             children: [
               const Text(
                 'Perform System Maintenance',
-                style: TextStyle(color: _P.deepNavy, fontSize: 24, fontWeight: FontWeight.w900),
+                style: TextStyle(
+                  color: _P.deepNavy,
+                  fontSize: 24,
+                  fontWeight: FontWeight.w900,
+                ),
               ),
               const SizedBox(height: 24),
               _MaintenanceCard(
                 icon: Icons.construction_rounded,
                 title: 'Maintenance Mode',
-                subtitle: 'Temporarily disable tourist access for system updates.',
+                subtitle:
+                    'Temporarily disable tourist access for system updates.',
                 trailing: _saving
-                    ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
+                    ? const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
                     : Switch(
                         value: _maintenanceMode,
                         activeThumbColor: _P.blue,
@@ -292,7 +337,10 @@ class _MaintenanceTabState extends State<_MaintenanceTab> {
                 icon: Icons.system_update_rounded,
                 title: 'App Version',
                 subtitle: 'SamalNav v1.0.0 — stored in system_settings table',
-                trailing: Icon(Icons.check_circle_rounded, color: Color(0xFF43A047)),
+                trailing: Icon(
+                  Icons.check_circle_rounded,
+                  color: Color(0xFF43A047),
+                ),
               ),
             ],
           ),
@@ -323,13 +371,18 @@ class _MaintenanceCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        boxShadow: [BoxShadow(color: _P.deepNavy.withValues(alpha: 0.05), blurRadius: 12)],
+        boxShadow: [
+          BoxShadow(color: _P.deepNavy.withValues(alpha: 0.05), blurRadius: 12),
+        ],
       ),
       child: Row(
         children: [
           Container(
             padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(color: _P.iceBlue, borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(
+              color: _P.iceBlue,
+              borderRadius: BorderRadius.circular(12),
+            ),
             child: Icon(icon, color: _P.blue),
           ),
           const SizedBox(width: 14),
@@ -337,8 +390,17 @@ class _MaintenanceCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: const TextStyle(color: _P.deepNavy, fontWeight: FontWeight.w700)),
-                Text(subtitle, style: const TextStyle(color: _P.inkSoft, fontSize: 12)),
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: _P.deepNavy,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  style: const TextStyle(color: _P.inkSoft, fontSize: 12),
+                ),
               ],
             ),
           ),
@@ -379,19 +441,21 @@ class _AuditLogTabState extends State<_AuditLogTab> {
   }
 
   Color _typeColor(String type) => switch (type) {
-        'LOGIN' => _P.blue,
-        'UPDATE' => const Color(0xFFFFA726),
-        'VERIFY' => const Color(0xFF43A047),
-        'PAYMENT' => _P.navy,
-        'MAINT' => Colors.purple,
-        'ROLE' => Colors.redAccent,
-        'BOOKING' => _P.skyBlue,
-        _ => _P.inkSoft,
-      };
+    'LOGIN' => _P.blue,
+    'UPDATE' => const Color(0xFFFFA726),
+    'VERIFY' => const Color(0xFF43A047),
+    'PAYMENT' => _P.navy,
+    'MAINT' => Colors.purple,
+    'ROLE' => Colors.redAccent,
+    'BOOKING' => _P.skyBlue,
+    _ => _P.inkSoft,
+  };
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator(color: _P.blue));
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator(color: _P.blue));
+    }
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -407,7 +471,11 @@ class _AuditLogTabState extends State<_AuditLogTab> {
               children: [
                 const Text(
                   'View Audit Log',
-                  style: TextStyle(color: _P.deepNavy, fontSize: 24, fontWeight: FontWeight.w900),
+                  style: TextStyle(
+                    color: _P.deepNavy,
+                    fontSize: 24,
+                    fontWeight: FontWeight.w900,
+                  ),
                 ),
                 const SizedBox(height: 20),
                 if (_logs.isEmpty)
@@ -427,14 +495,21 @@ class _AuditLogTabState extends State<_AuditLogTab> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
                             decoration: BoxDecoration(
                               color: color.withValues(alpha: 0.12),
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
                               log.actionType,
-                              style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.w800),
+                              style: TextStyle(
+                                color: color,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -442,10 +517,20 @@ class _AuditLogTabState extends State<_AuditLogTab> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(log.description, style: const TextStyle(color: _P.deepNavy, fontWeight: FontWeight.w600, fontSize: 13)),
+                                Text(
+                                  log.description,
+                                  style: const TextStyle(
+                                    color: _P.deepNavy,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13,
+                                  ),
+                                ),
                                 Text(
                                   '${log.userEmail ?? 'system'} · ${formatDateTime(log.createdAt)}',
-                                  style: const TextStyle(color: _P.inkSoft, fontSize: 11),
+                                  style: const TextStyle(
+                                    color: _P.inkSoft,
+                                    fontSize: 11,
+                                  ),
                                 ),
                               ],
                             ),
@@ -493,37 +578,80 @@ class _UserRolesTabState extends State<_UserRolesTab> {
   }
 
   Future<void> _changeRole(UserProfileRecord user) async {
+    if (user.role == AppRole.superAdmin.value) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'SuperAdmin changes require controlled database-owner action.',
+          ),
+        ),
+      );
+      return;
+    }
     final selected = await showModalBottomSheet<AppRole>(
       context: context,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          children: AppRole.values.map((role) {
-            return ListTile(
-              leading: Icon(Icons.badge_rounded, color: _roleColor(role)),
-              title: Text(role.label),
-              onTap: () => Navigator.pop(ctx, role),
-            );
-          }).toList(),
+          children: AppRole.values
+              .where((role) => role != AppRole.superAdmin)
+              .map((role) {
+                return ListTile(
+                  leading: Icon(Icons.badge_rounded, color: _roleColor(role)),
+                  title: Text(role.label),
+                  onTap: () => Navigator.pop(ctx, role),
+                );
+              })
+              .toList(),
         ),
       ),
     );
 
-    if (selected == null) return;
-    await SuperAdminService.updateUserRole(user.id, selected);
+    if (!mounted || selected == null) return;
+    final reasonController = TextEditingController();
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Record role-change reason'),
+        content: TextField(
+          controller: reasonController,
+          autofocus: true,
+          maxLines: 3,
+          decoration: const InputDecoration(labelText: 'Reason (required)'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final value = reasonController.text.trim();
+              if (value.isNotEmpty) Navigator.pop(ctx, value);
+            },
+            child: const Text('Continue'),
+          ),
+        ],
+      ),
+    );
+    reasonController.dispose();
+    if (!mounted || reason == null || reason.trim().isEmpty) return;
+    await SuperAdminService.updateUserRole(user.id, selected, reason: reason);
     _load();
   }
 
   Color _roleColor(AppRole role) => switch (role) {
-        AppRole.tourist => _P.blue,
-        AppRole.establishmentOwner => const Color(0xFF43A047),
-        AppRole.administrator => const Color(0xFFFFA726),
-        AppRole.superAdmin => Colors.redAccent,
-      };
+    AppRole.tourist => _P.blue,
+    AppRole.establishmentOwner => const Color(0xFF43A047),
+    AppRole.administrator => const Color(0xFFFFA726),
+    AppRole.superAdmin => Colors.redAccent,
+  };
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator(color: _P.blue));
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator(color: _P.blue));
+    }
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -539,7 +667,11 @@ class _UserRolesTabState extends State<_UserRolesTab> {
               children: [
                 const Text(
                   'Manage User Roles',
-                  style: TextStyle(color: _P.deepNavy, fontSize: 24, fontWeight: FontWeight.w900),
+                  style: TextStyle(
+                    color: _P.deepNavy,
+                    fontSize: 24,
+                    fontWeight: FontWeight.w900,
+                  ),
                 ),
                 const SizedBox(height: 6),
                 const Text(
@@ -564,7 +696,11 @@ class _UserRolesTabState extends State<_UserRolesTab> {
                         children: [
                           CircleAvatar(
                             backgroundColor: color.withValues(alpha: 0.12),
-                            child: Icon(Icons.person_rounded, color: color, size: 20),
+                            child: Icon(
+                              Icons.person_rounded,
+                              color: color,
+                              size: 20,
+                            ),
                           ),
                           const SizedBox(width: 14),
                           Expanded(
@@ -573,22 +709,45 @@ class _UserRolesTabState extends State<_UserRolesTab> {
                               children: [
                                 Text(
                                   u.displayName ?? u.email ?? 'User',
-                                  style: const TextStyle(color: _P.deepNavy, fontWeight: FontWeight.w700),
+                                  style: const TextStyle(
+                                    color: _P.deepNavy,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
-                                Text(u.email ?? '', style: const TextStyle(color: _P.inkSoft, fontSize: 12)),
+                                Text(
+                                  u.email ?? '',
+                                  style: const TextStyle(
+                                    color: _P.inkSoft,
+                                    fontSize: 12,
+                                  ),
+                                ),
                               ],
                             ),
                           ),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
                             decoration: BoxDecoration(
                               color: color.withValues(alpha: 0.1),
                               borderRadius: BorderRadius.circular(12),
                             ),
-                            child: Text(role.label, style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w700)),
+                            child: Text(
+                              role.label,
+                              style: TextStyle(
+                                color: color,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ),
                           IconButton(
-                            icon: const Icon(Icons.edit_rounded, color: _P.inkSoft, size: 20),
+                            icon: const Icon(
+                              Icons.edit_rounded,
+                              color: _P.inkSoft,
+                              size: 20,
+                            ),
                             onPressed: () => _changeRole(u),
                           ),
                         ],
@@ -613,8 +772,15 @@ class _EmptyBox extends StatelessWidget {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(32),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
-      child: Text(message, textAlign: TextAlign.center, style: const TextStyle(color: _P.inkSoft)),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Text(
+        message,
+        textAlign: TextAlign.center,
+        style: const TextStyle(color: _P.inkSoft),
+      ),
     );
   }
 }

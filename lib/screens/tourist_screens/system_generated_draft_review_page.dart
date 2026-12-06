@@ -6,6 +6,7 @@ import '../../algorithms/manual_selection_moga_adapter.dart';
 import '../../models/itinerary_draft.dart';
 import '../../models/destination_record.dart';
 import '../../models/pre_booked_reservation.dart';
+import '../../services/establishment_directory_repository.dart';
 import 'pre_booked_reservations_page.dart';
 
 typedef SystemDraftOptimizer =
@@ -17,6 +18,7 @@ class SystemGeneratedDraftReviewPage extends StatefulWidget {
   final SystemDraftOptimizer? optimizer;
   final List<DestinationRecord> destinationsForReservations;
   final ValueChanged<List<PreBookedReservation>>? onReservationsChanged;
+  final EstablishmentDirectoryRepository establishmentDirectoryRepository;
 
   const SystemGeneratedDraftReviewPage({
     super.key,
@@ -24,6 +26,8 @@ class SystemGeneratedDraftReviewPage extends StatefulWidget {
     this.optimizer,
     this.destinationsForReservations = const [],
     this.onReservationsChanged,
+    this.establishmentDirectoryRepository =
+        const UnconfiguredEstablishmentDirectoryRepository(),
   });
 
   @override
@@ -44,6 +48,8 @@ class _SystemGeneratedDraftReviewPageState
             builder: (_) => PreBookedReservationsPage(
               reservations: _draft.preBookedReservations,
               destinations: widget.destinationsForReservations,
+              establishmentDirectoryRepository:
+                  widget.establishmentDirectoryRepository,
             ),
           ),
         );
@@ -115,12 +121,38 @@ class _SystemGeneratedDraftReviewPageState
       _draft.preBookedReservations,
     );
     return Scaffold(
-      appBar: AppBar(title: const Text('Review system-generated itinerary')),
+      appBar: AppBar(
+        title: Text(
+          _draft.method == PlanningMethod.circuitBased
+              ? 'Review circuit-based itinerary'
+              : _draft.method == PlanningMethod.manualSelection
+              ? 'Review manual itinerary'
+              : 'Review system-generated itinerary',
+        ),
+      ),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
             _buildTripSummary(),
+            if (_draft.selectedCircuits.isNotEmpty)
+              Card(
+                key: const Key('review_selected_circuits'),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Selected tourism circuits (geographic groupings)',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      for (final circuit in _draft.selectedCircuits)
+                        Text('${circuit.name} · ${circuit.id}'),
+                    ],
+                  ),
+                ),
+              ),
             Card(
               child: ListTile(
                 key: const Key('manage_review_prebooked'),
@@ -194,9 +226,16 @@ class _SystemGeneratedDraftReviewPageState
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 12),
                 child: Text(
-                  'This is an unoptimized draft. MO-GA will run only when you choose the action below. CARS scores are not recalculated during route optimization. A valid supplied origin is used for the first assigned day; without one, that inbound leg is omitted.',
+                  'This is an unoptimized draft. MO-GA will run only when you choose the action below. A valid supplied origin is used for the first assigned day; without one, that inbound leg is omitted.',
                 ),
               ),
+              if (_draft.method == PlanningMethod.systemGenerated)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    'CARS scores are not recalculated during route optimization.',
+                  ),
+                ),
               FilledButton.icon(
                 key: const Key('optimize_system_draft'),
                 onPressed:
@@ -214,6 +253,8 @@ class _SystemGeneratedDraftReviewPageState
                       ? 'Optimization unavailable with reservations'
                       : _isOptimizing
                       ? 'Optimizing…'
+                      : _draft.method == PlanningMethod.circuitBased
+                      ? 'Optimize circuit destinations with MO-GA'
                       : 'Optimize with MO-GA',
                 ),
               ),
@@ -231,7 +272,11 @@ class _SystemGeneratedDraftReviewPageState
               ),
               TextButton(
                 onPressed: () => setState(() {
-                  _draft = _draft.transitionTo(DraftStage.recommendationReview);
+                  _draft = _draft.transitionTo(
+                    _draft.method == PlanningMethod.systemGenerated
+                        ? DraftStage.recommendationReview
+                        : DraftStage.draftReview,
+                  );
                   _error = null;
                 }),
                 child: const Text('Discard optimization and return to draft'),

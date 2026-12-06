@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../theme/palette.dart';
 import 'history_page.dart';
 import 'planning_preferences_page.dart';
+import 'establishment_owner_application_page.dart';
 
 typedef _P = AppPalette;
 
@@ -97,7 +98,7 @@ class _ProfilePageState extends State<ProfilePage> {
       // Load extra profile data from the profiles table
       final data = await _supabase
           .from('profiles')
-          .select()
+          .select('id,display_name,username,phone,mfa_email_enabled')
           .eq('id', user.id)
           .maybeSingle();
 
@@ -580,6 +581,16 @@ class _ProfilePageState extends State<ProfilePage> {
             ),
           ),
           const SizedBox(height: 30),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => const EstablishmentOwnerApplicationPage(),
+              ),
+            ),
+            icon: const Icon(Icons.storefront_outlined),
+            label: const Text('Apply as an establishment owner'),
+          ),
+          const SizedBox(height: 24),
 
           // ── Route History Section ────────────────────────────────
           _buildSectionHeader('My Activity'),

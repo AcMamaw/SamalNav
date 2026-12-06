@@ -2,6 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../../models/destination_record.dart';
 import '../../models/pre_booked_reservation.dart';
+import '../../models/public_establishment_record.dart';
+import '../../services/establishment_directory_repository.dart';
+
+bool _isUuid(String value) => RegExp(
+  r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+).hasMatch(value);
 
 String preBookedReservationTypeLabel(PreBookedReservation reservation) =>
     switch (reservation.type) {
@@ -51,11 +57,14 @@ String preBookedScheduleLabel(PreBookedReservation reservation) {
 class PreBookedReservationsPage extends StatefulWidget {
   final List<PreBookedReservation> reservations;
   final List<DestinationRecord> destinations;
+  final EstablishmentDirectoryRepository establishmentDirectoryRepository;
 
   const PreBookedReservationsPage({
     super.key,
     this.reservations = const [],
     this.destinations = const [],
+    this.establishmentDirectoryRepository =
+        const UnconfiguredEstablishmentDirectoryRepository(),
   });
 
   @override
@@ -67,8 +76,39 @@ class _PreBookedReservationsPageState extends State<PreBookedReservationsPage> {
   late final List<PreBookedReservation> _reservations = [
     ...widget.reservations,
   ];
+  List<PublicEstablishmentRecord> _eligibleEstablishments = const [];
+  bool _directoryLoaded = false;
+  String? _directoryError;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDirectory();
+  }
+
+  Future<void> _loadDirectory() async {
+    try {
+      final snapshot = await widget.establishmentDirectoryRepository
+          .listEligible();
+      if (!mounted) return;
+      setState(() {
+        _eligibleEstablishments = snapshot.establishments;
+        _directoryError = null;
+        _directoryLoaded = true;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _eligibleEstablishments = const [];
+        _directoryError = error.toString();
+        _directoryLoaded = true;
+      });
+    }
+  }
 
   Future<void> _edit([PreBookedReservation? current]) async {
+    await _loadDirectory();
+    if (!mounted) return;
     final value = await showDialog<PreBookedReservation>(
       context: context,
       builder: (context) => _ReservationEditorDialog(
@@ -77,9 +117,13 @@ class _PreBookedReservationsPageState extends State<PreBookedReservationsPage> {
             .where(
               (destination) =>
                   destination.source == DestinationRecordSource.database &&
-                  destination.isActive,
+                  destination.isActive &&
+                  destination.isVerified &&
+                  _isUuid(destination.id),
             )
             .toList(),
+        establishments: _eligibleEstablishments,
+        directoryError: _directoryError,
       ),
     );
     if (value == null || !mounted) return;
@@ -183,6 +227,7 @@ class _PreBookedReservationsPageState extends State<PreBookedReservationsPage> {
               for (final reservation in _reservations)
                 _ReservationCard(
                   reservation: reservation,
+                  directoryStatus: _directoryStatus(reservation),
                   conflicts: overlaps.knownOverlaps.any(
                     (overlap) =>
                         overlap.firstReservationId == reservation.id ||
@@ -245,6 +290,19 @@ class _PreBookedReservationsPageState extends State<PreBookedReservationsPage> {
       ),
     );
   }
+
+  String? _directoryStatus(PreBookedReservation reservation) {
+    if (reservation.establishmentId == null || !_directoryLoaded) return null;
+    if (_directoryError != null) {
+      return 'Establishment directory unavailable; saved details retained.';
+    }
+    if (_eligibleEstablishments.any(
+      (record) => record.id == reservation.establishmentId,
+    )) {
+      return 'Currently listed in the eligible directory.';
+    }
+    return 'Directory listing unavailable; saved details retained.';
+  }
 }
 
 class _Notice extends StatelessWidget {
@@ -262,12 +320,14 @@ class _Notice extends StatelessWidget {
 
 class _ReservationCard extends StatelessWidget {
   final PreBookedReservation reservation;
+  final String? directoryStatus;
   final bool conflicts;
   final VoidCallback onEdit;
   final VoidCallback onRemove;
 
   const _ReservationCard({
     required this.reservation,
+    required this.directoryStatus,
     required this.conflicts,
     required this.onEdit,
     required this.onRemove,
@@ -281,7 +341,7 @@ class _ReservationCard extends StatelessWidget {
         leading: const Icon(Icons.event_note),
         title: Text(reservation.nameSnapshot),
         subtitle: Text(
-          '${preBookedReservationTypeLabel(reservation)} · ${preBookedScheduleLabel(reservation)}\n${reservation.locationSnapshot ?? 'Location unresolved'}${conflicts ? '\nKnown schedule overlap' : ''}\n$reservationVerificationLabel',
+          '${preBookedReservationTypeLabel(reservation)} · ${preBookedScheduleLabel(reservation)}\n${reservation.locationSnapshot ?? 'Location unresolved'}${conflicts ? '\nKnown schedule overlap' : ''}${directoryStatus == null ? '' : '\n$directoryStatus'}\n$reservationVerificationLabel',
         ),
         isThreeLine: true,
         trailing: Wrap(
@@ -306,10 +366,14 @@ class _ReservationCard extends StatelessWidget {
 class _ReservationEditorDialog extends StatefulWidget {
   final PreBookedReservation? reservation;
   final List<DestinationRecord> destinations;
+  final List<PublicEstablishmentRecord> establishments;
+  final String? directoryError;
 
   const _ReservationEditorDialog({
     required this.reservation,
     required this.destinations,
+    required this.establishments,
+    required this.directoryError,
   });
 
   @override
@@ -367,6 +431,8 @@ class _ReservationEditorDialogState extends State<_ReservationEditorDialog> {
     text: widget.reservation?.accommodationStay?.checkOutTime ?? '',
   );
   String? _destinationId;
+  bool _destinationSelectionChanged = false;
+  String? _establishmentId;
   late AppointmentTimeInputKind _timeKind;
   String? _error;
 
@@ -418,6 +484,7 @@ class _ReservationEditorDialogState extends State<_ReservationEditorDialog> {
   void initState() {
     super.initState();
     _destinationId = widget.reservation?.destinationId;
+    _establishmentId = widget.reservation?.establishmentId;
     _timeKind =
         widget.reservation?.appointmentTime?.suppliedAs ??
         AppointmentTimeInputKind.startOnly;
@@ -476,23 +543,55 @@ class _ReservationEditorDialogState extends State<_ReservationEditorDialog> {
           break;
         }
       }
+      PublicEstablishmentRecord? establishment;
+      for (final item in widget.establishments) {
+        if (item.id == _establishmentId) {
+          establishment = item;
+          break;
+        }
+      }
       final latText = _lat.text.trim();
       final lngText = _lng.text.trim();
       if ((latText.isEmpty) != (lngText.isEmpty)) {
         throw ArgumentError('Enter both coordinates or leave both blank.');
       }
-      final directoryCoordinates = destination?.hasUsableCoordinates == true;
-      final latitude = directoryCoordinates
+      final establishmentCoordinates =
+          establishment?.latitude != null && establishment?.longitude != null;
+      final preserveExistingEstablishmentSnapshot =
+          widget.reservation?.establishmentId != null &&
+          widget.reservation!.establishmentId == _establishmentId;
+      final preserveExistingDestinationSnapshot =
+          _establishmentId == null &&
+          !_destinationSelectionChanged &&
+          widget.reservation?.destinationId != null &&
+          widget.reservation!.destinationId == _destinationId;
+      final preserveExistingLinkedSnapshot =
+          preserveExistingEstablishmentSnapshot ||
+          preserveExistingDestinationSnapshot;
+      final destinationCoordinates = destination?.hasUsableCoordinates == true;
+      final directoryCoordinates =
+          establishmentCoordinates || destinationCoordinates;
+      final latitude = preserveExistingLinkedSnapshot
+          ? widget.reservation!.latitude
+          : establishmentCoordinates
+          ? establishment!.latitude
+          : destinationCoordinates
           ? destination!.lat
           : latText.isEmpty
           ? null
           : double.parse(latText);
-      final longitude = directoryCoordinates
+      final longitude = preserveExistingLinkedSnapshot
+          ? widget.reservation!.longitude
+          : establishmentCoordinates
+          ? establishment!.longitude
+          : destinationCoordinates
           ? destination!.lng
           : lngText.isEmpty
           ? null
           : double.parse(lngText);
-      final locationSource = latitude == null
+      final locationSource = preserveExistingLinkedSnapshot
+          ? widget.reservation!.locationSource
+          : latitude == null
           ? ReservationLocationSource.unknown
           : directoryCoordinates
           ? ReservationLocationSource.directory
@@ -541,14 +640,26 @@ class _ReservationEditorDialogState extends State<_ReservationEditorDialog> {
       final record = PreBookedReservation(
         id: widget.reservation?.id,
         type: _type,
-        nameSnapshot: destination?.name ?? _name.text.trim(),
+        nameSnapshot: preserveExistingLinkedSnapshot
+            ? widget.reservation!.nameSnapshot
+            : establishment?.name ?? destination?.name ?? _name.text.trim(),
         otherDescription: _type == PreBookedReservationType.other
             ? _other.text.trim()
             : null,
-        destinationId: destination?.id,
-        locationSnapshot:
-            destination?.location ??
-            (_location.text.trim().isEmpty ? null : _location.text.trim()),
+        establishmentId: _establishmentId,
+        destinationId: _establishmentId == null
+            ? destination?.id ??
+                  (preserveExistingDestinationSnapshot
+                      ? widget.reservation!.destinationId
+                      : null)
+            : null,
+        locationSnapshot: preserveExistingLinkedSnapshot
+            ? widget.reservation!.locationSnapshot
+            : establishment?.address ??
+                  destination?.location ??
+                  (_location.text.trim().isEmpty
+                      ? null
+                      : _location.text.trim()),
         latitude: latitude,
         longitude: longitude,
         locationSource: locationSource,
@@ -603,9 +714,10 @@ class _ReservationEditorDialogState extends State<_ReservationEditorDialog> {
                 ],
                 onChanged: (value) => setState(() => _type = value ?? _type),
               ),
-              if (widget.destinations.isNotEmpty)
+              if (widget.destinations.isNotEmpty || _destinationId != null)
                 DropdownButtonFormField<String?>(
                   key: const Key('prebooked_destination'),
+                  isExpanded: true,
                   initialValue: _destinationId,
                   decoration: const InputDecoration(
                     labelText: 'Directory destination (optional)',
@@ -615,6 +727,17 @@ class _ReservationEditorDialogState extends State<_ReservationEditorDialog> {
                       value: null,
                       child: Text('Off-directory / enter details'),
                     ),
+                    if (_destinationId != null &&
+                        !widget.destinations.any(
+                          (item) => item.id == _destinationId,
+                        ))
+                      DropdownMenuItem<String?>(
+                        value: _destinationId,
+                        child: Text(
+                          'Unavailable destination',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ...widget.destinations.map(
                       (item) => DropdownMenuItem<String?>(
                         value: item.id,
@@ -622,9 +745,57 @@ class _ReservationEditorDialogState extends State<_ReservationEditorDialog> {
                       ),
                     ),
                   ],
-                  onChanged: (value) => setState(() => _destinationId = value),
+                  onChanged: (value) => setState(() {
+                    _destinationId = value;
+                    _destinationSelectionChanged = true;
+                    if (value != null) _establishmentId = null;
+                  }),
                 ),
-              if (_destinationId == null)
+              if (_establishmentId != null || widget.establishments.isNotEmpty)
+                DropdownButtonFormField<String?>(
+                  key: const Key('prebooked_establishment'),
+                  isExpanded: true,
+                  initialValue: _establishmentId,
+                  decoration: const InputDecoration(
+                    labelText: 'Eligible establishment (optional)',
+                  ),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('Off-directory / enter details'),
+                    ),
+                    if (_establishmentId != null &&
+                        !widget.establishments.any(
+                          (item) => item.id == _establishmentId,
+                        ))
+                      DropdownMenuItem<String?>(
+                        value: _establishmentId,
+                        child: Text(
+                          'Unavailable establishment',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ...widget.establishments.map(
+                      (item) => DropdownMenuItem<String?>(
+                        value: item.id,
+                        child: Text(item.name, overflow: TextOverflow.ellipsis),
+                      ),
+                    ),
+                  ],
+                  onChanged: (value) => setState(() {
+                    _establishmentId = value;
+                    if (value != null) _destinationId = null;
+                  }),
+                ),
+              if (widget.directoryError != null)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    'Directory unavailable. Existing linked details are retained; off-directory details can still be entered.',
+                    key: Key('prebooked_establishment_directory_unavailable'),
+                  ),
+                ),
+              if (_establishmentId == null && _destinationId == null)
                 TextFormField(
                   key: const Key('prebooked_name'),
                   controller: _name,
@@ -633,7 +804,7 @@ class _ReservationEditorDialogState extends State<_ReservationEditorDialog> {
                   ),
                   validator: _required,
                 ),
-              if (_destinationId == null)
+              if (_establishmentId == null && _destinationId == null)
                 TextFormField(
                   key: const Key('prebooked_location'),
                   controller: _location,
@@ -641,7 +812,7 @@ class _ReservationEditorDialogState extends State<_ReservationEditorDialog> {
                     labelText: 'Location details (optional)',
                   ),
                 ),
-              if (_destinationId == null) ...[
+              if (_establishmentId == null && _destinationId == null) ...[
                 TextFormField(
                   controller: _lat,
                   decoration: const InputDecoration(

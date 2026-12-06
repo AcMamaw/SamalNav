@@ -1,13 +1,52 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../models/app_role.dart';
 import '../../models/destination_record.dart';
 import '../../models/location_verification.dart';
+import '../../models/itinerary_draft.dart';
 import '../../services/administrator_service.dart';
 import '../../services/role_service.dart';
+import '../../services/tourism_circuit_repository.dart';
 import '../../theme/palette.dart';
 import '../../widgets/role_dashboard_shell.dart';
+import 'tourism_circuit_management_page.dart';
+import 'establishment_owner_applications_page.dart';
 
 typedef _P = AppPalette;
+
+Future<String?> _requestSecurityReason(
+  BuildContext context,
+  String title,
+) async {
+  final controller = TextEditingController();
+  final result = await showDialog<String>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text(title),
+      content: TextField(
+        controller: controller,
+        autofocus: true,
+        maxLines: 3,
+        decoration: const InputDecoration(labelText: 'Reason (required)'),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final value = controller.text.trim();
+            if (value.isNotEmpty) Navigator.pop(dialogContext, value);
+          },
+          child: const Text('Continue'),
+        ),
+      ],
+    ),
+  );
+  controller.dispose();
+  return result;
+}
 
 class AdministratorDashboard extends StatefulWidget {
   const AdministratorDashboard({super.key});
@@ -17,6 +56,8 @@ class AdministratorDashboard extends StatefulWidget {
 }
 
 class _AdministratorDashboardState extends State<AdministratorDashboard> {
+  List<DestinationRecord> _directory = const [];
+
   @override
   void initState() {
     super.initState();
@@ -30,15 +71,50 @@ class _AdministratorDashboardState extends State<AdministratorDashboard> {
 
   @override
   Widget build(BuildContext context) {
+    final userId = Supabase.instance.client.auth.currentUser?.id ?? '';
     return RoleDashboardShell(
       role: AppRole.administrator,
       subtitle: 'Tourism Office Control Panel',
       navItems: const [
         RoleNavItem(icon: Icons.place_rounded, label: 'Destinations'),
         RoleNavItem(icon: Icons.verified_rounded, label: 'Verify Locations'),
+        RoleNavItem(icon: Icons.alt_route, label: 'Tourism Circuits'),
+        RoleNavItem(
+          icon: Icons.store_mall_directory_outlined,
+          label: 'Owner Applications',
+        ),
         RoleNavItem(icon: Icons.analytics_rounded, label: 'Reports'),
       ],
-      pages: const [_DestinationsTab(), _VerifyLocationsTab(), _ReportsTab()],
+      pages: [
+        _DestinationsTab(
+          onDirectoryLoaded: (items) {
+            if (!mounted) return;
+            InMemoryTourismCircuitRepository.registerSharedDestinationIds(
+              items
+                  .where(
+                    (item) =>
+                        item.source == DestinationRecordSource.database &&
+                        item.isActive &&
+                        item.isVerified &&
+                        isUuid(item.id),
+                  )
+                  .map((item) => item.id),
+            );
+            setState(() => _directory = items);
+          },
+        ),
+        const _VerifyLocationsTab(),
+        TourismCircuitManagementPage(
+          repository: InMemoryTourismCircuitRepository.shared,
+          destinations: _directory,
+          actor: CircuitManagementActor(
+            userId: userId,
+            role: AppRole.administrator,
+          ),
+        ),
+        const EstablishmentOwnerApplicationsPage(),
+        const _ReportsTab(),
+      ],
     );
   }
 }
@@ -46,7 +122,9 @@ class _AdministratorDashboardState extends State<AdministratorDashboard> {
 // ── Destinations ──────────────────────────────────────────────────────
 
 class _DestinationsTab extends StatefulWidget {
-  const _DestinationsTab();
+  final ValueChanged<List<DestinationRecord>> onDirectoryLoaded;
+
+  const _DestinationsTab({required this.onDirectoryLoaded});
 
   @override
   State<_DestinationsTab> createState() => _DestinationsTabState();
@@ -70,7 +148,10 @@ class _DestinationsTabState extends State<_DestinationsTab> {
     });
     try {
       final data = await AdministratorService.getDestinations();
-      if (mounted) setState(() => _destinations = data);
+      if (mounted) {
+        setState(() => _destinations = data);
+        widget.onDirectoryLoaded(data);
+      }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
@@ -79,7 +160,16 @@ class _DestinationsTabState extends State<_DestinationsTab> {
   }
 
   Future<void> _toggle(DestinationRecord dest, bool val) async {
-    await AdministratorService.setDestinationActive(dest.id, val);
+    final reason = await _requestSecurityReason(
+      context,
+      'Record destination status reason',
+    );
+    if (reason == null || reason.isEmpty) return;
+    await AdministratorService.setDestinationActive(
+      dest.id,
+      val,
+      reason: reason,
+    );
     setState(() {
       _destinations = _destinations.map((d) {
         if (d.id == dest.id) {
@@ -370,8 +460,16 @@ class _VerifyLocationsTabState extends State<_VerifyLocationsTab> {
                               Expanded(
                                 child: OutlinedButton.icon(
                                   onPressed: () async {
+                                    final reason = await _requestSecurityReason(
+                                      context,
+                                      'Record rejection reason',
+                                    );
+                                    if (reason == null || reason.isEmpty) {
+                                      return;
+                                    }
                                     await AdministratorService.rejectVerification(
                                       loc,
+                                      reason: reason,
                                     );
                                     _load();
                                   },
@@ -389,8 +487,16 @@ class _VerifyLocationsTabState extends State<_VerifyLocationsTab> {
                               Expanded(
                                 child: ElevatedButton.icon(
                                   onPressed: () async {
+                                    final reason = await _requestSecurityReason(
+                                      context,
+                                      'Record verification reason',
+                                    );
+                                    if (reason == null || reason.isEmpty) {
+                                      return;
+                                    }
                                     await AdministratorService.approveVerification(
                                       loc,
+                                      reason: reason,
                                     );
                                     _load();
                                   },

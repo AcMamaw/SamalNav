@@ -327,6 +327,11 @@ class ItineraryDraft {
     if (method == PlanningMethod.manualSelection && carsRunReference != null) {
       throw ArgumentError('Manual drafts cannot contain a CARS run reference.');
     }
+    if (method == PlanningMethod.circuitBased && carsRunReference != null) {
+      throw ArgumentError(
+        'Circuit drafts cannot contain a CARS run reference.',
+      );
+    }
   }
 
   factory ItineraryDraft.newManual({
@@ -343,6 +348,30 @@ class ItineraryDraft {
       updatedAt: timestamp,
       trip: trip,
       stops: stops,
+    );
+  }
+
+  factory ItineraryDraft.newCircuit({
+    required TripConfiguration trip,
+    required List<DraftStop> stops,
+    required List<CircuitReference> selectedCircuits,
+    List<PreBookedReservation> preBookedReservations = const [],
+    DateTime? now,
+  }) {
+    if (selectedCircuits.isEmpty) {
+      throw ArgumentError('Select at least one tourism circuit.');
+    }
+    final timestamp = (now ?? DateTime.now()).toUtc();
+    return ItineraryDraft(
+      id: _newUuid(),
+      method: PlanningMethod.circuitBased,
+      stage: DraftStage.draftReview,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      trip: trip,
+      stops: stops,
+      selectedCircuits: selectedCircuits,
+      preBookedReservations: preBookedReservations,
     );
   }
 
@@ -493,11 +522,6 @@ class ItineraryDraft {
     DraftOptimizationResult? result,
     DateTime? now,
   }) {
-    if (method == PlanningMethod.circuitBased) {
-      throw UnsupportedError(
-        'Circuit-based draft transitions are not implemented.',
-      );
-    }
     final transitions = <DraftStage, Set<DraftStage>>{
       DraftStage.configuring: {DraftStage.selecting},
       DraftStage.selecting: {DraftStage.draftReview},

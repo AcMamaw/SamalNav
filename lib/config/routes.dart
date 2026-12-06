@@ -3,6 +3,11 @@ class AppRoutes {
   static const String landing = '/';
   static const String login = '/login';
   static const String register = '/register';
+  static const String completeProfile = '/complete-profile';
+  static const String loginCallback = '/login-callback';
+  static const String verifyEmail = '/verify-email';
+  static const String adminMfa = '/admin-mfa';
+  static const String passwordRecovery = '/password-recovery';
 
   // Staff / management portal (establishment owner, administrator, super_admin)
   static const String managementLogin = '/management-login';

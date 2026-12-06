@@ -177,15 +177,51 @@ void main() {
         hasUsableCoordinates: true,
         hasUsableVisitDuration: true,
       );
+      const unverifiedDestination = DestinationRecord(
+        id: '22222222-2222-4222-8222-222222222222',
+        name: 'Unverified Beach',
+        location: 'Samal Island',
+        lat: 7.2,
+        lng: 125.8,
+        category: 'Nature',
+        rating: null,
+        status: 'active',
+        isVerified: false,
+        source: DestinationRecordSource.database,
+        hasUsableCoordinates: true,
+        hasUsableVisitDuration: true,
+      );
+      const fallbackDestination = DestinationRecord(
+        id: '33333333-3333-4333-8333-333333333333',
+        name: 'Fallback Beach',
+        location: 'Samal Island',
+        lat: 7.3,
+        lng: 125.9,
+        category: 'Nature',
+        rating: null,
+        status: 'active',
+        isVerified: true,
+        source: DestinationRecordSource.fallback,
+        hasUsableCoordinates: true,
+        hasUsableVisitDuration: true,
+      );
       await tester.pumpWidget(
         const MaterialApp(
-          home: PreBookedReservationsPage(destinations: [destination]),
+          home: PreBookedReservationsPage(
+            destinations: [
+              destination,
+              unverifiedDestination,
+              fallbackDestination,
+            ],
+          ),
         ),
       );
       await _tapAdd(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('prebooked_destination')));
       await tester.pumpAndSettle();
+      expect(find.text('Unverified Beach'), findsNothing);
+      expect(find.text('Fallback Beach'), findsNothing);
       await tester.tap(find.text('Turtle Island').last);
       await tester.pumpAndSettle();
       await tester.enterText(

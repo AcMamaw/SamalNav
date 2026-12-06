@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:samal_nav/algorithms/manual_selection_workflow.dart';
 import 'package:samal_nav/models/destination_record.dart';
+import 'package:samal_nav/models/draft_persistence_status.dart';
 import 'package:samal_nav/models/itinerary_draft.dart';
 import 'package:samal_nav/models/pre_booked_reservation.dart';
 import 'package:samal_nav/services/local_itinerary_draft_store.dart';
@@ -40,7 +41,10 @@ void main() {
     'persists and reopens editable draft details after the box is reopened',
     () async {
       final draft = _draft();
-      await store.saveDraft(draft, savedAt: DateTime.utc(2026, 2, 3));
+      expect(
+        await store.saveDraft(draft, savedAt: DateTime.utc(2026, 2, 3)),
+        DraftPersistenceStatus.savedLocally,
+      );
       await draftBox.close();
 
       draftBox = await Hive.openBox<String>(LocalItineraryDraftStore.boxName);
@@ -286,9 +290,43 @@ void main() {
       createdAt: DateTime.utc(2026, 2, 1),
       updatedAt: DateTime.utc(2026, 2, 1),
       trip: _trip(days: 2, hours: 7),
-      stops: const [],
+      stops: [
+        DraftStop(
+          destinationId: _idA,
+          destination: DestinationDisplaySnapshot.fromRecord(
+            _record(_idA, 'Circuit A'),
+          ),
+          selectionOrder: 0,
+          assignedDay: 1,
+          provenance: {
+            const StopProvenance(
+              kind: StopProvenanceKind.circuit,
+              sourceId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+              sourceName: 'North',
+            ),
+          },
+        ),
+        DraftStop(
+          destinationId: _idB,
+          destination: DestinationDisplaySnapshot.fromRecord(
+            _record(_idB, 'Circuit B'),
+          ),
+          selectionOrder: 1,
+          assignedDay: 2,
+          provenance: {
+            const StopProvenance(
+              kind: StopProvenanceKind.circuit,
+              sourceId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+              sourceName: 'North',
+            ),
+          },
+        ),
+      ],
       selectedCircuits: const [
-        CircuitReference(id: 'circuit-1', name: 'North'),
+        CircuitReference(
+          id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          name: 'North',
+        ),
       ],
       preBookedReservations: [_reservation('circuit')],
     );
@@ -307,6 +345,19 @@ void main() {
       restored.map((draft) => draft.preBookedReservations.single.id).toSet(),
       {'manual', 'system', 'circuit'},
     );
+    final restoredCircuit = restored.singleWhere(
+      (draft) => draft.method == PlanningMethod.circuitBased,
+    );
+    expect(restoredCircuit.stops.map((stop) => stop.destinationId), [
+      _idA,
+      _idB,
+    ]);
+    expect(restoredCircuit.stops.map((stop) => stop.assignedDay), [1, 2]);
+    expect(
+      restoredCircuit.selectedCircuits.single.id,
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    );
+    expect(restoredCircuit.preBookedReservations.single.id, 'circuit');
   });
 
   test(

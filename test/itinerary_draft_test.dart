@@ -183,19 +183,25 @@ void main() {
       },
     );
 
-    test('does not implement circuit lifecycle transitions', () {
-      final draft = ItineraryDraft(
-        id: 'draft',
-        method: PlanningMethod.circuitBased,
-        stage: DraftStage.configuring,
-        createdAt: DateTime.utc(2026),
-        updatedAt: DateTime.utc(2026),
+    test('supports circuit draft lifecycle without a CARS stage', () {
+      final draft = ItineraryDraft.newCircuit(
         trip: TripConfiguration(durationDays: 1, availableHoursPerDay: 8),
         stops: const [],
+        selectedCircuits: const [
+          CircuitReference(
+            id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+            name: 'North grouping',
+          ),
+        ],
       );
+
+      expect(draft.stage, DraftStage.draftReview);
+      final ready = draft.transitionTo(DraftStage.readyForOptimization);
+      expect(ready.method, PlanningMethod.circuitBased);
+      expect(ready.carsRunReference, isNull);
       expect(
-        () => draft.transitionTo(DraftStage.selecting),
-        throwsUnsupportedError,
+        ready.transitionTo(DraftStage.optimizing).stage,
+        DraftStage.optimizing,
       );
     });
 

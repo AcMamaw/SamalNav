@@ -283,7 +283,7 @@ void main() {
     });
 
     test(
-      'rejects invalid trip configuration and non-manual planning methods',
+      'rejects invalid trip configuration and supports circuit planning without CARS',
       () {
         expect(
           () => adapter.optimize(
@@ -295,10 +295,12 @@ void main() {
         final circuitDraft = _draft([
           _stop(_idA, order: 0),
         ], method: PlanningMethod.circuitBased);
-        expect(
-          () => adapter.optimize(circuitDraft, configuration: configuration),
-          throwsA(isA<DraftValidationException>()),
+        final result = adapter.optimize(
+          circuitDraft,
+          configuration: configuration,
         );
+        expect(result.oneDay!.destinationIdsInRouteOrder, [_idA]);
+        expect(circuitDraft.carsRunReference, isNull);
       },
     );
   });
@@ -308,15 +310,45 @@ ItineraryDraft _draft(
   List<DraftStop> stops, {
   int days = 1,
   PlanningMethod method = PlanningMethod.manualSelection,
-}) => ItineraryDraft(
-  id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-  method: method,
-  stage: DraftStage.readyForOptimization,
-  createdAt: DateTime.utc(2026, 1, 1),
-  updatedAt: DateTime.utc(2026, 1, 1),
-  trip: TripConfiguration(durationDays: days, availableHoursPerDay: 8),
-  stops: stops,
-);
+}) {
+  final normalizedStops = method == PlanningMethod.circuitBased
+      ? stops
+            .map(
+              (stop) => DraftStop(
+                destinationId: stop.destinationId,
+                destination: stop.destination,
+                selectionOrder: stop.selectionOrder,
+                assignedDay: stop.assignedDay,
+                provenance: {
+                  const StopProvenance(
+                    kind: StopProvenanceKind.circuit,
+                    sourceId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+                    sourceName: 'North grouping',
+                  ),
+                },
+                isIncluded: stop.isIncluded,
+              ),
+            )
+            .toList()
+      : stops;
+  return ItineraryDraft(
+    id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    method: method,
+    stage: DraftStage.readyForOptimization,
+    createdAt: DateTime.utc(2026, 1, 1),
+    updatedAt: DateTime.utc(2026, 1, 1),
+    trip: TripConfiguration(durationDays: days, availableHoursPerDay: 8),
+    stops: normalizedStops,
+    selectedCircuits: method == PlanningMethod.circuitBased
+        ? const [
+            CircuitReference(
+              id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+              name: 'North grouping',
+            ),
+          ]
+        : const [],
+  );
+}
 
 DraftStop _stop(
   String id, {

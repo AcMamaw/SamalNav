@@ -13,8 +13,11 @@ import '../../services/destination_service.dart';
 import '../../services/local_itinerary_draft_store.dart';
 import '../../services/cars_recommendation_provider.dart';
 import '../../services/tourist_planning_profile_service.dart';
+import '../../services/establishment_directory_repository.dart';
 import 'system_generated_planning_page.dart';
 import 'pre_booked_reservations_page.dart';
+import 'establishment_directory_page.dart';
+import 'circuit_based_planning_page.dart';
 
 typedef _P = AppPalette;
 
@@ -29,6 +32,7 @@ class PlanPage extends StatefulWidget {
   final LocalItineraryDraftStore? localDraftStore;
   final CarsRecommendationProvider? carsRecommendationProvider;
   final TouristPlanningProfileService? touristPlanningProfileService;
+  final EstablishmentDirectoryRepository establishmentDirectoryRepository;
 
   const PlanPage({
     super.key,
@@ -38,6 +42,8 @@ class PlanPage extends StatefulWidget {
     this.localDraftStore,
     this.carsRecommendationProvider,
     this.touristPlanningProfileService,
+    this.establishmentDirectoryRepository =
+        const UnconfiguredEstablishmentDirectoryRepository(),
   });
 
   @override
@@ -383,6 +389,8 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
               builder: (_) => PreBookedReservationsPage(
                 reservations: draft.preBookedReservations,
                 destinations: _records,
+                establishmentDirectoryRepository:
+                    widget.establishmentDirectoryRepository,
               ),
             ),
           );
@@ -398,6 +406,15 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
       _showPlanningMessage('Could not prepare this draft: $error');
     }
   }
+
+  Future<void> _openEstablishmentDirectory() =>
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => EstablishmentDirectoryPage(
+            repository: widget.establishmentDirectoryRepository,
+          ),
+        ),
+      );
 
   Future<void> _openSystemGeneratedPlanning() async {
     final errors = <String>[];
@@ -415,11 +432,34 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
               const UnavailableCarsRecommendationProvider(),
           profileService: widget.touristPlanningProfileService,
           destinations: _records,
+          establishmentDirectoryRepository:
+              widget.establishmentDirectoryRepository,
         ),
       ),
     );
     if (!mounted || accepted == null) return;
     setState(() => _pendingSystemGeneratedDraft = accepted);
+  }
+
+  Future<void> _openCircuitBasedPlanning({ItineraryDraft? initialDraft}) async {
+    final errors = <String>[];
+    final trip = initialDraft?.trip ?? _tripConfiguration(errors);
+    if (trip == null) {
+      _showPlanningMessage(errors.join('\n'));
+      return;
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => CircuitBasedPlanningPage(
+          trip: trip,
+          destinations: _records,
+          localDraftStore: widget.localDraftStore,
+          initialDraft: initialDraft,
+          establishmentDirectoryRepository:
+              widget.establishmentDirectoryRepository,
+        ),
+      ),
+    );
   }
 
   Future<void> _savePendingSystemGeneratedDraft() async {
@@ -633,6 +673,16 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
   }
 
   void _restoreLocalDraft(ItineraryDraft draft) {
+    if (draft.method == PlanningMethod.circuitBased) {
+      _openCircuitBasedPlanning(initialDraft: draft);
+      return;
+    }
+    if (draft.method != PlanningMethod.manualSelection) {
+      _showPlanningMessage(
+        'This planning method cannot be restored in the Manual Selection editor. The saved draft was left unchanged.',
+      );
+      return;
+    }
     if (draft.stops.any((stop) => !stop.isIncluded)) {
       _showPlanningMessage(
         'This draft contains excluded destinations that this planner cannot '
@@ -868,6 +918,26 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
                   const SizedBox(height: 24),
                   _buildModeSelector(),
                   const SizedBox(height: 20),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      key: const Key('open_establishment_directory'),
+                      onPressed: _openEstablishmentDirectory,
+                      icon: const Icon(Icons.storefront_outlined),
+                      label: const Text('Establishment directory'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      key: const Key('open_circuit_based_planning'),
+                      onPressed: _openCircuitBasedPlanning,
+                      icon: const Icon(Icons.alt_route),
+                      label: const Text('Circuit-based planning'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton.icon(
