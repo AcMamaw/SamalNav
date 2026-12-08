@@ -55,10 +55,13 @@ class CarsDestinationWeatherEvidenceAdapter {
     }
 
     final location = WeatherLocation.fromDestination(destination);
-    final visitDate = DateTime(
-      intendedVisitAt.year,
-      intendedVisitAt.month,
-      intendedVisitAt.day,
+    // Trip schedules use Asia/Manila calendar semantics regardless of the
+    // device's local timezone.
+    final manilaVisit = intendedVisitAt.toUtc().add(const Duration(hours: 8));
+    final visitDate = DateTime.utc(
+      manilaVisit.year,
+      manilaVisit.month,
+      manilaVisit.day,
     );
     final forecast = await service.forecast(
       location: location,

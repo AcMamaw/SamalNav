@@ -456,6 +456,48 @@ class ItineraryDraft {
     return _copyWithReservations(updated, now: modifiedAt);
   }
 
+  /// Records a tourist-reported timing revision without changing the
+  /// accepted arrangement timing or applying an itinerary proposal.
+  ItineraryDraft recordPreBookedExtension({
+    required String reservationId,
+    required ReservationExtensionKind kind,
+    required ReservationTimingSnapshot reportedTiming,
+    required DateTime reportedAt,
+    String? reason,
+    String? revisionId,
+  }) {
+    final index = preBookedReservations.indexWhere(
+      (item) => item.id == reservationId,
+    );
+    if (index < 0) {
+      throw ArgumentError('Reservation $reservationId was not found.');
+    }
+    final revised = preBookedReservations[index].appendExtensionRevision(
+      itineraryDraftId: id,
+      kind: kind,
+      reportedTiming: reportedTiming,
+      reportedAt: reportedAt,
+      reason: reason,
+      revisionId: revisionId,
+    );
+    final updated = [...preBookedReservations]..[index] = revised;
+    final timestamp = reportedAt.toUtc();
+    return ItineraryDraft(
+      id: id,
+      method: method,
+      stage: DraftStage.draftReview,
+      createdAt: createdAt,
+      updatedAt: timestamp,
+      trip: trip,
+      stops: stops,
+      selectedCircuits: selectedCircuits,
+      preBookedReservations: updated,
+      carsRunReference: carsRunReference,
+      // A changed commitment invalidates the previous assessment.
+      optimizationResult: null,
+    );
+  }
+
   /// Removes only the local itinerary record; the external arrangement is
   /// unaffected.
   ItineraryDraft removePreBookedReservation(

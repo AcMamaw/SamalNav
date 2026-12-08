@@ -52,6 +52,13 @@ void main() {
       find.textContaining('Tourist-selected starting point: Port'),
       findsOneWidget,
     );
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('optimize_system_draft')),
+      250,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.ensureVisible(find.byKey(const Key('optimize_system_draft')));
+    await tester.pump();
     await tester.tap(find.byKey(const Key('optimize_system_draft')));
     await tester.pumpAndSettle();
 
@@ -113,6 +120,13 @@ void main() {
     );
     await tester.tap(find.text('Open draft'));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('optimize_system_draft')),
+      250,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.ensureVisible(find.byKey(const Key('optimize_system_draft')));
+    await tester.pump();
     await tester.tap(find.byKey(const Key('optimize_system_draft')));
     await tester.pumpAndSettle();
     await tester.drag(find.byType(ListView), const Offset(0, -500));
@@ -197,6 +211,13 @@ void main() {
     await tester.tap(find.text('Open draft'));
     await tester.pumpAndSettle();
     expect(find.textContaining('invalid coordinates'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('optimize_system_draft')),
+      250,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.ensureVisible(find.byKey(const Key('optimize_system_draft')));
+    await tester.pump();
     await tester.tap(find.byKey(const Key('optimize_system_draft')));
     await tester.pumpAndSettle();
     expect(
@@ -204,6 +225,64 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets(
+    'extension report is retained without changing the external arrangement',
+    (tester) async {
+      List<PreBookedReservation>? changed;
+      final reservation = PreBookedReservation(
+        id: 'tourist-reported-activity',
+        type: PreBookedReservationType.activity,
+        nameSnapshot: 'Snorkeling appointment',
+        appointmentTime: ReservationAppointmentTime(
+          startsAt: DateTime.utc(2026, 12, 10, 2),
+          suppliedAs: AppointmentTimeInputKind.endTime,
+          suppliedEndsAt: DateTime.utc(2026, 12, 10, 3),
+        ),
+        createdAt: DateTime.utc(2026, 12, 1),
+        updatedAt: DateTime.utc(2026, 12, 1),
+      );
+      final acceptedTiming = reservation.appointmentTime;
+      await tester.pumpWidget(
+        _host(
+          _draft().withPreBookedReservations([reservation]),
+          onReservationsChanged: (items) => changed = items,
+        ),
+      );
+      await tester.tap(find.text('Open draft'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('report_extension_tourist-reported-activity')),
+        120,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(
+        find.byKey(const Key('report_extension_tourist-reported-activity')),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).at(0), '2026-12-10');
+      await tester.enterText(find.byType(TextFormField).at(1), '10:00');
+      await tester.enterText(find.byType(TextFormField).at(2), '2026-12-10');
+      await tester.enterText(find.byType(TextFormField).at(3), '11:30');
+      await tester.tap(find.text('Retain report and reassess'));
+      await tester.pumpAndSettle();
+
+      expect(changed, hasLength(1));
+      expect(changed!.single.extensionHistory, hasLength(1));
+      expect(
+        changed!.single.extensionHistory.single.originalTiming.appointmentTime,
+        same(acceptedTiming),
+      );
+      expect(
+        changed!.single.effectiveReportedTiming.appointmentTime!.intervalEnd,
+        DateTime.utc(2026, 12, 10, 3, 30),
+      );
+      expect(
+        find.textContaining('Route evidence refresh is unavailable'),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets(
     'incomplete optimizer result is rejected without dropping stops',
@@ -216,6 +295,11 @@ void main() {
       );
       await tester.tap(find.text('Open draft'));
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('optimize_system_draft')),
+        250,
+        scrollable: find.byType(Scrollable).last,
+      );
       await tester.tap(find.byKey(const Key('optimize_system_draft')));
       await tester.pumpAndSettle();
       await tester.drag(find.byType(ListView), const Offset(0, -500));
@@ -239,6 +323,7 @@ Widget _host(
   ItineraryDraft draft, {
   SystemDraftOptimizer? optimizer,
   ValueChanged<ItineraryDraft>? onReturned,
+  ValueChanged<List<PreBookedReservation>>? onReservationsChanged,
 }) => MaterialApp(
   home: Builder(
     builder: (context) => Scaffold(
@@ -249,6 +334,7 @@ Widget _host(
               builder: (_) => SystemGeneratedDraftReviewPage(
                 draft: draft,
                 optimizer: optimizer,
+                onReservationsChanged: onReservationsChanged,
               ),
             ),
           );

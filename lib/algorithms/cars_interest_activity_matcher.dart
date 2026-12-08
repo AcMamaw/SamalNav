@@ -6,11 +6,20 @@ enum CarsInterestActivityMatchStatus {
   preferenceStateUnavailable,
   preferenceConfirmationUnavailable,
   mappingUnavailable,
+  mappingUnapproved,
+  mappingRejected,
   mappingInvalid,
   mappingRevoked,
+  preferenceIdentityInvalid,
+  destinationIdentityInvalid,
+  canonicalCategoryCatalogUnavailable,
+  preferenceCategoryUnknown,
+  destinationCategoryUnavailable,
+  destinationCategoryUnknown,
   unsupportedPreferenceIdentifiers,
   unmappedActivityCategoryIdentifiers,
   activityCategoriesUnavailable,
+  activityRetrievalFailed,
   activityRetrievalIncomplete,
   activityPaginationIncomplete,
   activityRelationshipsIncomplete,
@@ -74,6 +83,12 @@ class CarsInterestActivityMatchAssessment {
   final bool? mappingWasAuthoritative;
   final DateTime? mappingEffectiveAt;
   final DateTime? mappingRevokedAt;
+  final String? mappingApprovalStatus;
+  final String? mappingApprovalReference;
+  final String? destinationCategoryIdentifier;
+  final String? canonicalCategoryCatalogSourceReference;
+  final DateTime? canonicalCategoryCatalogRetrievedAt;
+  final bool? canonicalCategoryCatalogComplete;
   final String? activitySourceReference;
   final String? activityDestinationIdentifier;
   final List<CarsInterestActivityRecordEvidence>? activityRecords;
@@ -95,6 +110,12 @@ class CarsInterestActivityMatchAssessment {
     this.mappingWasAuthoritative,
     this.mappingEffectiveAt,
     this.mappingRevokedAt,
+    this.mappingApprovalStatus,
+    this.mappingApprovalReference,
+    this.destinationCategoryIdentifier,
+    this.canonicalCategoryCatalogSourceReference,
+    this.canonicalCategoryCatalogRetrievedAt,
+    this.canonicalCategoryCatalogComplete,
     this.activitySourceReference,
     this.activityDestinationIdentifier,
     List<CarsInterestActivityRecordEvidence>? activityRecords,
@@ -136,6 +157,11 @@ abstract interface class CarsInterestActivityCategoryMappingProvenance {
   String get version;
   DateTime get effectiveAt;
   DateTime? get revokedAt;
+}
+
+abstract interface class CarsInterestActivityCategoryMappingApproval {
+  String get approvalStatus;
+  String? get approvalReference;
 }
 
 /// Optional coverage contract for mappings that can distinguish a known
@@ -192,7 +218,37 @@ class CarsInterestActivityMatcher {
     }
 
     final categoryMapping = mapping;
-    if (categoryMapping == null || !categoryMapping.isAuthoritative) {
+    if (categoryMapping == null) {
+      return _assessment(
+        CarsInterestActivityMatchStatus.mappingUnavailable,
+        preferences: preferences,
+        preferencesConfirmed: true,
+        preferencesConfirmedAt: preferencesConfirmedAt,
+        assessedAt: assessedAt,
+      );
+    }
+    if (categoryMapping is CarsInterestActivityCategoryMappingApproval &&
+        (categoryMapping as CarsInterestActivityCategoryMappingApproval)
+                .approvalStatus !=
+            'approved') {
+      final approvalStatus =
+          (categoryMapping as CarsInterestActivityCategoryMappingApproval)
+              .approvalStatus;
+      return _assessment(
+        approvalStatus == 'rejected'
+            ? CarsInterestActivityMatchStatus.mappingRejected
+            : CarsInterestActivityMatchStatus.mappingUnapproved,
+        preferences: preferences,
+        preferencesConfirmed: true,
+        preferencesConfirmedAt: preferencesConfirmedAt,
+        mapping:
+            categoryMapping is CarsInterestActivityCategoryMappingProvenance
+            ? categoryMapping as CarsInterestActivityCategoryMappingProvenance
+            : null,
+        assessedAt: assessedAt,
+      );
+    }
+    if (!categoryMapping.isAuthoritative) {
       return _assessment(
         CarsInterestActivityMatchStatus.mappingUnavailable,
         preferences: preferences,
@@ -461,9 +517,29 @@ class CarsInterestActivityMatcher {
     preferencesConfirmedAt: preferencesConfirmedAt,
     mappingSourceReference: mapping?.sourceReference,
     mappingVersion: mapping?.version,
-    mappingWasAuthoritative: mapping != null,
+    mappingWasAuthoritative:
+        mapping is CarsInterestActivityCategoryMappingApproval
+        ? (mapping as CarsInterestActivityCategoryMappingApproval)
+                      .approvalStatus ==
+                  'approved' &&
+              (mapping as CarsInterestActivityCategoryMappingApproval)
+                      .approvalReference
+                      ?.trim()
+                      .isNotEmpty ==
+                  true
+        : mapping != null,
     mappingEffectiveAt: mapping?.effectiveAt,
     mappingRevokedAt: mapping?.revokedAt,
+    mappingApprovalStatus:
+        mapping is CarsInterestActivityCategoryMappingApproval
+        ? (mapping as CarsInterestActivityCategoryMappingApproval)
+              .approvalStatus
+        : null,
+    mappingApprovalReference:
+        mapping is CarsInterestActivityCategoryMappingApproval
+        ? (mapping as CarsInterestActivityCategoryMappingApproval)
+              .approvalReference
+        : null,
     activitySourceReference: activities?.sourceReference,
     activityDestinationIdentifier: activities?.destinationIdentifier,
     activityRecords: activities?.records,

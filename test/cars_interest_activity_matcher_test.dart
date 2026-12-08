@@ -242,7 +242,8 @@ CarsInterestActivityRecordEvidence _record(
 class _VersionedMapping
     implements
         CarsInterestActivityCategoryMapping,
-        CarsInterestActivityCategoryMappingProvenance {
+        CarsInterestActivityCategoryMappingProvenance,
+        CarsInterestActivityCategoryMappingApproval {
   _VersionedMapping({this.revokedAt});
 
   @override
@@ -251,6 +252,10 @@ class _VersionedMapping
   String get sourceReference => 'synthetic mapping';
   @override
   String get version => 'test-v1';
+  @override
+  String get approvalStatus => 'approved';
+  @override
+  String get approvalReference => 'synthetic approval';
   @override
   DateTime get effectiveAt => DateTime.utc(2026, 1, 1);
   @override

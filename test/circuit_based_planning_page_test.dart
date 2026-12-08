@@ -253,7 +253,7 @@ void main() {
   );
 
   testWidgets(
-    'reservation-free circuit draft submits to shared MO-GA adapter',
+    'circuit review requires qualified evidence and has no legacy fallback',
     (tester) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -295,22 +295,21 @@ void main() {
       await tester.tap(find.byKey(const Key('optimize_system_draft')));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.byKey(const Key('accept_system_optimized_itinerary')),
+        find.byKey(const Key('system_draft_optimization_error')),
         140,
         scrollable: find.byType(Scrollable).first,
       );
       expect(
-        find.byKey(const Key('accept_system_optimized_itinerary')),
+        find.textContaining(
+          'Qualified routing and scheduling evidence is not configured',
+        ),
         findsOneWidget,
       );
-      await tester.tap(
-        find.byKey(const Key('accept_system_optimized_itinerary')),
-      );
-      await tester.pumpAndSettle();
       expect(
-        find.byKey(const Key('circuit_optimized_result_status')),
-        findsOneWidget,
+        find.byKey(const Key('accept_system_optimized_itinerary')),
+        findsNothing,
       );
+      expect(find.byKey(const Key('review_selected_circuits')), findsOneWidget);
     },
   );
 }

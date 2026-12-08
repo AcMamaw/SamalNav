@@ -28,7 +28,7 @@ No ordinary application operation can recover a Super Administrator. The candida
 
 The controlled procedure template is [SECURITY_ADMIN_MFA_RECOVERY_RUNBOOK.md](SECURITY_ADMIN_MFA_RECOVERY_RUNBOOK.md). It explicitly blocks action until owner-approved identity verification exists.
 
-## SEC-D01 through SEC-D12 reconciliation
+## SEC-D01 through SEC-D12 reconciliation (Task 100D snapshot)
 
 “Implemented locally” means code/candidate assertions exist in this working tree. It does not mean deployed, externally configured, or proven against MAIN. The Task 100B and 100C reports describe the approved decisions; this table records the current local boundary and gaps without reopening them.
 
@@ -40,7 +40,7 @@ The controlled procedure template is [SECURITY_ADMIN_MFA_RECOVERY_RUNBOOK.md](SE
 | **SEC-D04 — Public profile privacy** | Task 100 security candidate `public_profiles` projection and access controls; `test/task100_public_profile_projection_test.dart`. | Public projection used without exposing private profile fields. | **480 Flutter tests passed** in Task 100C baseline; not rerun for Task 100D. | PostgREST exposure and embedded query compatibility. |
 | **SEC-D05 — Establishment visibility** | Task 100B candidate visibility fields, publication functions and AAL2 guards; `lib/services/administrator_service.dart`, `establishment_service.dart`, `establishment_directory_repository.dart`, admin and directory screens. | Admin controls and public directory eligibility remain separate. | **Passed** in prior PG18.7 candidate sequence. | Deployed schema reconciliation, PostgREST behavior, no automatic publication. |
 | **SEC-D06 — Destination eligibility** | Task 100B candidate active/verified visibility and protected status operations; `lib/services/destination_service.dart`, CARS destination evidence adapter. | Planning/public visibility is gated by destination eligibility. | **Passed** in prior synthetic candidate sequence. | Verify deployed status schema and API path; actual destination qualification remains owner-controlled. |
-| **SEC-D07 — Review helpfulness voting** | Task 100B per-user vote table, uniqueness, vote RPCs, self-vote denial and legacy-counter restrictions. | **Not integrated:** `home_page.dart` and `plan_page.dart` helpful buttons increment local model counts instead of invoking the new vote RPCs; review models/UI are present but do not prove persisted voting. | SQL vote assertions **passed** in prior PG18.7 synthetic run; no Flutter test validates RPC wiring. | Client integration, PostgREST, concurrency/load and actual access enforcement remain untested. This is a genuine implementation gap, separate from SEC-D12. |
+| **SEC-D07 — Review helpfulness voting** | Task 100B per-user vote table, uniqueness, vote RPCs, self-vote denial and legacy-counter restrictions. Task 100E adds current-user vote state and review-client RPC integration. | UUID-backed destination review cards call protected set/remove RPCs; totals and own vote state reload from server. Guest actions are denied; bundled samples are read-only. | Task 100E full Flutter suite and disposable PostgreSQL assertions passed; details in Task 100E report. | PostgREST/runtime authorization, deployed relationship/view compatibility, and production concurrency remain unverified. |
 | **SEC-D08 — Legacy review protection** | Task 100/100B read-only historical projection, restricted writes and audited moderation; public review surfaces use review models/screens. | SQL moderation and projection are present; app moderation-to-RPC wiring was not established in the inspected Task 100D scope. | **Passed** in prior synthetic database sequence. | Deployed legacy schema, PostgREST behavior, and end-to-end moderation wiring remain unverified. |
 | **SEC-D09 — Authentication methods** | `login_page.dart`, `management_login_page.dart`, email verification, password recovery, username and OAuth services; server-mediated `supabase/functions/username-signin/index.ts`. | Password/email, username and OAuth paths route through profile/role/MFA checks; Task 100C added injectable tests. | **24 focused auth tests and 480 full tests passed** in Task 100C baseline only. Task 100D Flutter rerun **not completed**. | SMTP/email confirmation settings, OAuth credentials/redirects, Deno/runtime and Edge Function secrets, account-linking behavior. |
 | **SEC-D10 — Username, email and MFA** | Username candidate RPC/constraints; `admin_mfa_service.dart`, `admin_mfa_page.dart`, `role_service.dart`; AAL2 SQL functions and Task 100C triggers. | MFA-aware routing covers regular and management login; service tests cover enrollment, challenge and AAL2 gate. | Prior Task 100C auth tests passed; Task 100C synthetic PG18.7 candidate checks passed. No Task 100D Flutter rerun. | Supabase Auth assurance behavior, rate limits, email/OAuth configuration, Deno runtime. |
@@ -100,3 +100,40 @@ No remote Supabase/MAIN access, database write, production migration, account re
 - `supabase/tests/task100d_admin_mfa_recovery.sql`
 - `docs/SECURITY_ADMIN_MFA_RECOVERY_RUNBOOK.md`
 - `docs/TASK_100D_FINAL_LOCAL_SECURITY_CLOSURE_REPORT.md`
+
+## Task 100E reconciliation addendum — current SEC-D07 / SEC-D12 / SEC-D13 status
+
+This addendum supersedes the Task 100D snapshot above for the two implemented
+integration areas. It does not change earlier test results or imply deployment.
+
+| Decision | Current local status | Validation / deployment boundary |
+|---|---|---|
+| SEC-D07 — Review helpfulness voting | Candidate review cards for UUID-backed destinations load published database reviews. Authenticated users use the protected set/remove RPCs; totals are reloaded from the aggregate view and current-user state comes from a private RPC. Guest voting is denied. Bundled sample reviews are read-only and retain their historical sample counts. | Task 100E candidate SQL and Flutter tests are required for current validation. PostgREST, runtime authorization, concurrency, and production deployment remain unverified. |
+| SEC-D12 — Administrative recovery request guard | Task 100D guard remains fail-closed; the separate Task 100E request record cannot remove factors. | Task 100D's 12 synthetic assertions remain the prior result; Task 100E results are in its report. |
+| SEC-D13 — Account-ownership verification | Owner-approved policy represented by an empty-by-default owner-managed authorizer allowlist, request/account-bound verifier attestation, separate approval, audit metadata, and approval state `approved_execution_disabled`. `AdminMfaRecoveryService` has no factor-removal method. | Institutional adoption and owner designation remain prerequisites. No Auth operation, real identity check, or account recovery has been performed. |
+
+Current recovery deployment checklist: confirm institutional adoption; owner-designate and install the verifier/approver identities; validate the server-only Auth factor-management operation, session behavior, partial-failure recovery, audit reconciliation, and mandatory re-enrollment in non-production; then obtain separate deployment authorization. Until then, keep recovery execution disabled. Super Administrator recovery remains owner-controlled.
+
+The Task 100D validation rows above remain historical. Task 100E's report records its own current Flutter, SQL, formatting, analyzer, and whitespace outcomes.
+
+### Current SEC-D01 through SEC-D13 status overlay (Task 100E)
+
+This overlay preserves the detailed historical matrix above while making the current validation boundary explicit. "Local" means source/candidate SQL was exercised in this workspace or a disposable database; it does not mean deployed or production-ready.
+
+| Decision | Current local status | External/runtime boundary |
+|---|---|---|
+| SEC-D01 — Establishment Owner onboarding | Implemented; prior candidate SQL passed; covered by current full Flutter suite where applicable. | Deployed schema, PostgREST/RLS, and real onboarding/review remain unverified. |
+| SEC-D02 — Tourism Administrator provisioning | Implemented; prior candidate SQL passed; current full Flutter suite passed. | Live assurance and real authorized workflow remain unverified. |
+| SEC-D03 — Super Administrator provisioning | Application assignment remains prohibited; prior candidate SQL passed. | Owner-controlled account provisioning/revocation remains external. |
+| SEC-D04 — Public profile privacy | Implemented locally; current full Flutter suite passed. | Deployed projection/API exposure remains unverified. |
+| SEC-D05 — Establishment visibility | Implemented locally; candidate SQL passed. | Deployed schema and PostgREST behavior remain unverified; no publication was performed. |
+| SEC-D06 — Destination eligibility | Implemented locally; candidate SQL passed. | Deployed status contract and owner qualification remain unverified. |
+| SEC-D07 — Review helpfulness voting | Implemented and locally tested in Task 100E; published reviews use protected RPCs, current-user state, and server-reloaded totals. | Deployed PostgREST/view compatibility and production concurrency remain unverified. |
+| SEC-D08 — Legacy review protection | Legacy read-only protections remain in place; historical SQL assertions passed. | End-to-end app moderation-to-RPC integration remains incomplete/unverified. |
+| SEC-D09 — Authentication methods | Implemented locally; current full Flutter suite passed. | SMTP, OAuth providers, redirects, Edge Function runtime/secrets, and account linking require external configuration/verification. |
+| SEC-D10 — Username, email and MFA | Implemented locally; current full Flutter suite passed. | Live Auth assurance, rate limits, email/OAuth setup, and Deno runtime remain unverified. |
+| SEC-D11 — Controlled preference confirmation reset | Candidate migration and reset assertions passed locally. | No production reset; deployed schema/category evidence remains unverified. |
+| SEC-D12 — Administrative MFA recovery request guard | Implemented and locally tested; no factor execution path. | Auth runtime and deployment remain unverified. |
+| SEC-D13 — Account-ownership verification | Verification record, owner-managed authorizer list, distinct approval, audit, and execution-disabled result implemented and locally tested. | Institutional adoption/designation and runtime validation remain prerequisites; actual factor removal is intentionally not implemented. |
+
+Current local regression and analyzer results are recorded in `TASK_100E_FINAL_SECURITY_INTEGRATION_REPORT.md`; do not substitute the earlier Task 100C counts for Task 100E results.

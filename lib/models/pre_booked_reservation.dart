@@ -10,6 +10,8 @@ enum ReservationEstablishmentSource { directory, touristEntered }
 
 enum AppointmentTimeInputKind { startOnly, endTime, duration }
 
+enum ReservationExtensionKind { planned, actual }
+
 /// The four approved feasibility labels. This is a result vocabulary only;
 /// this model does not calculate itinerary feasibility.
 enum ReservationFeasibilityState {
@@ -155,6 +157,86 @@ class ReservationAppointmentTime {
   DateTime? get intervalEnd => suppliedEndsAt ?? derivedEndAt;
 }
 
+/// Snapshot of the tourist-supplied timing representation. A revision stores
+/// the exact input kind and supplied value; derived counterparts are not
+/// rewritten as if they were supplied by the tourist.
+class ReservationTimingSnapshot {
+  final ReservationAppointmentTime? appointmentTime;
+  final ReservationAccommodationStay? accommodationStay;
+
+  const ReservationTimingSnapshot({
+    this.appointmentTime,
+    this.accommodationStay,
+  });
+
+  bool get hasTiming => appointmentTime != null || accommodationStay != null;
+
+  bool sameAs(ReservationTimingSnapshot other) {
+    final a = appointmentTime;
+    final b = other.appointmentTime;
+    final firstStay = accommodationStay;
+    final secondStay = other.accommodationStay;
+    final sameAppointment = a == null || b == null
+        ? a == null && b == null
+        : a.startsAt == b.startsAt &&
+              a.suppliedAs == b.suppliedAs &&
+              a.suppliedEndsAt == b.suppliedEndsAt &&
+              a.suppliedDurationSeconds == b.suppliedDurationSeconds;
+    final sameStay = firstStay == null || secondStay == null
+        ? firstStay == null && secondStay == null
+        : firstStay.checkInDate == secondStay.checkInDate &&
+              firstStay.checkOutDate == secondStay.checkOutDate &&
+              firstStay.checkInTime == secondStay.checkInTime &&
+              firstStay.checkOutTime == secondStay.checkOutTime &&
+              firstStay.overnightLocationSnapshot ==
+                  secondStay.overnightLocationSnapshot;
+    return sameAppointment && sameStay;
+  }
+}
+
+/// Append-only tourist-reported extension entry. It is not provider-confirmed
+/// and does not modify the arrangement or accepted itinerary by itself.
+class PreBookedExtensionRevision {
+  final String revisionId;
+  final int sequence;
+  final ReservationExtensionKind kind;
+  final DateTime reportedAt;
+  final String itineraryDraftId;
+  final ReservationTimingSnapshot originalTiming;
+  final ReservationTimingSnapshot previousEffectiveTiming;
+  final ReservationTimingSnapshot reportedTiming;
+  final String? reason;
+
+  PreBookedExtensionRevision({
+    required this.revisionId,
+    required this.sequence,
+    required this.kind,
+    required this.reportedAt,
+    required this.itineraryDraftId,
+    required this.originalTiming,
+    required this.previousEffectiveTiming,
+    required this.reportedTiming,
+    this.reason,
+  }) {
+    if (revisionId.trim().isEmpty || sequence < 1) {
+      throw ArgumentError(
+        'Extension revision identity and sequence are required.',
+      );
+    }
+    if (!reportedAt.isUtc) {
+      throw ArgumentError('Extension report time must be a UTC instant.');
+    }
+    if (itineraryDraftId.trim().isEmpty ||
+        !originalTiming.hasTiming ||
+        !previousEffectiveTiming.hasTiming ||
+        !reportedTiming.hasTiming) {
+      throw ArgumentError(
+        'Extension revision timing and draft context are required.',
+      );
+    }
+  }
+}
+
 /// A continuous accommodation stay. Dates are Asia/Manila calendar dates and
 /// optional times remain unset unless supplied.
 class ReservationAccommodationStay {
@@ -217,6 +299,7 @@ class PreBookedReservation {
   final String? notes;
   final DateTime createdAt;
   final DateTime updatedAt;
+  final List<PreBookedExtensionRevision> extensionHistory;
 
   PreBookedReservation({
     String? id,
@@ -234,9 +317,11 @@ class PreBookedReservation {
     this.notes,
     DateTime? createdAt,
     DateTime? updatedAt,
+    List<PreBookedExtensionRevision> extensionHistory = const [],
   }) : id = id ?? _newLocalId(),
        createdAt = (createdAt ?? DateTime.now().toUtc()).toUtc(),
-       updatedAt = (updatedAt ?? createdAt ?? DateTime.now().toUtc()).toUtc() {
+       updatedAt = (updatedAt ?? createdAt ?? DateTime.now().toUtc()).toUtc(),
+       extensionHistory = List.unmodifiable(extensionHistory) {
     final errors = validate();
     if (errors.isNotEmpty) throw ArgumentError(errors.join(' '));
   }
@@ -265,13 +350,142 @@ class PreBookedReservation {
         notes: notes,
         createdAt: createdAt,
         updatedAt: timestamp,
+        extensionHistory: extensionHistory,
       );
+
+  /// Latest tourist-reported timing for reassessment. The accepted timing on
+  /// this reservation remains unchanged until a separate itinerary proposal is
+  /// explicitly reviewed and applied.
+  ReservationTimingSnapshot get effectiveReportedTiming =>
+      extensionHistory.isEmpty
+      ? ReservationTimingSnapshot(
+          appointmentTime: appointmentTime,
+          accommodationStay: accommodationStay,
+        )
+      : extensionHistory.last.reportedTiming;
+
+  PreBookedReservation appendExtensionRevision({
+    required String itineraryDraftId,
+    required ReservationExtensionKind kind,
+    required ReservationTimingSnapshot reportedTiming,
+    required DateTime reportedAt,
+    String? reason,
+    String? revisionId,
+  }) {
+    if (type == PreBookedReservationType.accommodation &&
+        (reportedTiming.accommodationStay == null ||
+            reportedTiming.appointmentTime != null)) {
+      throw ArgumentError(
+        'Accommodation extensions must preserve a continuous stay snapshot.',
+      );
+    }
+    if (type != PreBookedReservationType.accommodation &&
+        (reportedTiming.appointmentTime == null ||
+            reportedTiming.accommodationStay != null)) {
+      throw ArgumentError(
+        'Appointment extensions must preserve an appointment time snapshot.',
+      );
+    }
+    final current = ReservationTimingSnapshot(
+      appointmentTime: appointmentTime,
+      accommodationStay: accommodationStay,
+    );
+    final original = extensionHistory.isEmpty
+        ? current
+        : extensionHistory.first.originalTiming;
+    final previous = extensionHistory.isEmpty
+        ? current
+        : extensionHistory.last.reportedTiming;
+    final nextRevision = PreBookedExtensionRevision(
+      revisionId: revisionId ?? _newLocalId(),
+      sequence: extensionHistory.length + 1,
+      kind: kind,
+      reportedAt: reportedAt.toUtc(),
+      itineraryDraftId: itineraryDraftId,
+      originalTiming: original,
+      previousEffectiveTiming: previous,
+      reportedTiming: reportedTiming,
+      reason: reason,
+    );
+    return PreBookedReservation(
+      id: id,
+      type: type,
+      nameSnapshot: nameSnapshot,
+      otherDescription: otherDescription,
+      establishmentId: establishmentId,
+      destinationId: destinationId,
+      locationSnapshot: locationSnapshot,
+      latitude: latitude,
+      longitude: longitude,
+      locationSource: locationSource,
+      appointmentTime: appointmentTime,
+      accommodationStay: accommodationStay,
+      notes: notes,
+      createdAt: createdAt,
+      updatedAt: reportedAt,
+      extensionHistory: [...extensionHistory, nextRevision],
+    );
+  }
 
   /// Structural validation only. It does not assess itinerary feasibility.
   List<String> validate() {
     final errors = <String>[];
     if (id.trim().isEmpty) {
       errors.add('Reservation identifier must not be empty.');
+    }
+    final revisionIds = <String>{};
+    final baseTiming = ReservationTimingSnapshot(
+      appointmentTime: appointmentTime,
+      accommodationStay: accommodationStay,
+    );
+    for (var index = 0; index < extensionHistory.length; index++) {
+      final revision = extensionHistory[index];
+      if (!revisionIds.add(revision.revisionId)) {
+        errors.add('Extension revision identities must be unique.');
+      }
+      if (revision.sequence != index + 1) {
+        errors.add('Extension revision sequence must be contiguous.');
+      }
+      if (index > 0 &&
+          !revision.previousEffectiveTiming.sameAs(
+            extensionHistory[index - 1].reportedTiming,
+          )) {
+        errors.add('Extension revisions must append from the prior report.');
+      }
+      if (index == 0 &&
+          (!revision.originalTiming.sameAs(baseTiming) ||
+              !revision.previousEffectiveTiming.sameAs(baseTiming))) {
+        errors.add(
+          'The first extension revision must retain the accepted original timing.',
+        );
+      }
+      if (index > 0 &&
+          revision.reportedAt.isBefore(
+            extensionHistory[index - 1].reportedAt,
+          )) {
+        errors.add('Extension report timestamps must follow revision order.');
+      }
+      for (final timing in [
+        revision.originalTiming,
+        revision.previousEffectiveTiming,
+        revision.reportedTiming,
+      ]) {
+        final isAccommodation =
+            timing.accommodationStay != null && timing.appointmentTime == null;
+        final isAppointment =
+            timing.appointmentTime != null && timing.accommodationStay == null;
+        if (type == PreBookedReservationType.accommodation
+            ? !isAccommodation
+            : !isAppointment) {
+          errors.add(
+            'Extension timing kind must match the protected arrangement type.',
+          );
+          break;
+        }
+      }
+      if (revision.itineraryDraftId.trim().isEmpty) {
+        errors.add('Extension revision requires its itinerary identity.');
+      }
     }
     if (nameSnapshot.trim().isEmpty) {
       errors.add('Reservation or establishment name is required.');

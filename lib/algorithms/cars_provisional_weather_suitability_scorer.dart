@@ -24,6 +24,11 @@ class CarsWeatherActivityRequirementEvidence {
   final String activityIdentifier;
   final Object requirement;
   final String sourceReference;
+  final String? version;
+  final String? approvalStatus;
+  final String? approvalReference;
+  final bool? isActive;
+  final bool? isPublished;
   final DateTime retrievedAt;
   final DateTime? freshUntil;
 
@@ -31,6 +36,11 @@ class CarsWeatherActivityRequirementEvidence {
     required this.activityIdentifier,
     required this.requirement,
     required this.sourceReference,
+    this.version,
+    this.approvalStatus,
+    this.approvalReference,
+    this.isActive,
+    this.isPublished,
     required this.retrievedAt,
     required this.freshUntil,
   });
@@ -39,13 +49,34 @@ class CarsWeatherActivityRequirementEvidence {
 class CarsWeatherSuitabilityEvidence {
   final WeatherForecastResult forecast;
   final DateTime intendedVisitAt;
+
+  /// Explicit visit window instants, normally supplied in Asia/Manila schedule
+  /// semantics and stored as UTC instants. Null only for legacy isolated tests.
+  final DateTime? assessmentWindowStart;
+  final DateTime? assessmentWindowEnd;
   final List<CarsWeatherActivityRequirementEvidence> activityRequirements;
 
   CarsWeatherSuitabilityEvidence({
     required this.forecast,
     required this.intendedVisitAt,
+    this.assessmentWindowStart,
+    this.assessmentWindowEnd,
     required List<CarsWeatherActivityRequirementEvidence> activityRequirements,
   }) : activityRequirements = List.unmodifiable(activityRequirements);
+}
+
+/// Destination binding added by the evidence source after checking that the
+/// forecast request coordinates match the candidate record.
+class CarsWeatherCandidateEvidence {
+  final CarsWeatherSuitabilityEvidence assessment;
+  final WeatherLocation destinationLocation;
+  DateTime? get assessmentWindowStart => assessment.assessmentWindowStart;
+  DateTime? get assessmentWindowEnd => assessment.assessmentWindowEnd;
+
+  const CarsWeatherCandidateEvidence({
+    required this.assessment,
+    required this.destinationLocation,
+  });
 }
 
 /// Classifies each supplied activity with one approved category value:
@@ -94,7 +125,12 @@ class CarsProvisionalWeatherSuitabilityScorer {
     if (prepared.criterion != CarsCriterion.weatherSuitability) {
       return _result(CarsWeatherSuitabilityScoreStatus.insufficientEvidence);
     }
-    if (prepared.evidence is! WeatherForecastResult) {
+    final suppliedForecast = prepared.evidence is CarsWeatherCandidateEvidence
+        ? (prepared.evidence! as CarsWeatherCandidateEvidence)
+              .assessment
+              .forecast
+        : prepared.evidence;
+    if (suppliedForecast is! WeatherForecastResult) {
       return _result(
         prepared.inputStatus == CarsAssessmentInputStatus.unavailable
             ? CarsWeatherSuitabilityScoreStatus.unavailableForecast
@@ -102,11 +138,21 @@ class CarsProvisionalWeatherSuitabilityScorer {
       );
     }
 
-    final forecast = prepared.evidence! as WeatherForecastResult;
+    final forecast = suppliedForecast;
     final evidence = _weatherStatus(
       forecast,
       expectedDestinationLocation: expectedDestinationLocation,
       intendedVisitAt: intendedVisitAt,
+      windowStart: prepared.evidence is CarsWeatherCandidateEvidence
+          ? (prepared.evidence! as CarsWeatherCandidateEvidence)
+                .assessment
+                .assessmentWindowStart
+          : null,
+      windowEnd: prepared.evidence is CarsWeatherCandidateEvidence
+          ? (prepared.evidence! as CarsWeatherCandidateEvidence)
+                .assessment
+                .assessmentWindowEnd
+          : null,
       preparedStatus: prepared.inputStatus,
       assessedAt: assessedAt,
     );
@@ -126,6 +172,16 @@ class CarsProvisionalWeatherSuitabilityScorer {
     final qualified = CarsWeatherSuitabilityEvidence(
       forecast: forecast,
       intendedVisitAt: intendedVisitAt,
+      assessmentWindowStart: prepared.evidence is CarsWeatherCandidateEvidence
+          ? (prepared.evidence! as CarsWeatherCandidateEvidence)
+                .assessment
+                .assessmentWindowStart
+          : null,
+      assessmentWindowEnd: prepared.evidence is CarsWeatherCandidateEvidence
+          ? (prepared.evidence! as CarsWeatherCandidateEvidence)
+                .assessment
+                .assessmentWindowEnd
+          : null,
       activityRequirements: activityRequirements,
     );
     if (policy == null || policy.policyId.trim().isEmpty) {
@@ -189,6 +245,8 @@ class CarsProvisionalWeatherSuitabilityScorer {
     WeatherForecastResult forecast, {
     required WeatherLocation expectedDestinationLocation,
     required DateTime intendedVisitAt,
+    required DateTime? windowStart,
+    required DateTime? windowEnd,
     required CarsAssessmentInputStatus preparedStatus,
     required DateTime assessedAt,
   }) {
@@ -209,6 +267,15 @@ class CarsProvisionalWeatherSuitabilityScorer {
     }
     if (!intendedVisitAt.isAfter(assessedAt)) {
       return CarsWeatherSuitabilityScoreStatus.staleForecast;
+    }
+    if ((windowStart == null) != (windowEnd == null) ||
+        (windowStart != null &&
+            (!windowStart.isUtc ||
+                !windowEnd!.isUtc ||
+                !windowEnd.isAfter(windowStart) ||
+                intendedVisitAt.isBefore(windowStart) ||
+                !intendedVisitAt.isBefore(windowEnd)))) {
+      return CarsWeatherSuitabilityScoreStatus.incompleteForecast;
     }
 
     if (!expectedDestinationLocation.hasValidCoordinates ||
@@ -297,6 +364,14 @@ class CarsProvisionalWeatherSuitabilityScorer {
       return CarsWeatherSuitabilityScoreStatus.staleForecast;
     }
     if (!coveredFutureDates.contains(intendedDate)) {
+      return CarsWeatherSuitabilityScoreStatus.incompleteForecast;
+    }
+    if (windowStart != null &&
+        !forecast.points.any(
+          (point) =>
+              !point.forecastAtUtc.isBefore(windowStart) &&
+              point.forecastAtUtc.isBefore(windowEnd!),
+        )) {
       return CarsWeatherSuitabilityScoreStatus.incompleteForecast;
     }
     if (hasMissingDate) {

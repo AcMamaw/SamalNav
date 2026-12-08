@@ -4,11 +4,13 @@ import '../../theme/palette.dart';
 import '../../models/review.dart';
 import '../../models/destination_record.dart';
 import '../../services/destination_service.dart';
+import '../../widgets/destination_review_section.dart';
 
 typedef _P = AppPalette;
 
 // ── Place Data Model ─────────────────────────────────────────────────
 class Place {
+  final String? databaseId;
   final String name;
   final String location;
   final double? rating;
@@ -24,6 +26,7 @@ class Place {
   bool isLiked;
 
   Place({
+    this.databaseId,
     required this.name,
     required this.location,
     required this.rating,
@@ -68,6 +71,7 @@ class Place {
     }
 
     return Place(
+      databaseId: rec.id,
       name: rec.name,
       location: rec.location,
       rating: rec.availableRating,
@@ -683,7 +687,9 @@ class _HomePageState extends State<HomePage> {
                                   color: Colors.white.withValues(alpha: 0.92),
                                   borderRadius: BorderRadius.circular(50),
                                 ),
-                                child: place.ratingAvailable && place.rating != null
+                                child:
+                                    place.ratingAvailable &&
+                                        place.rating != null
                                     ? Row(
                                         children: [
                                           const Icon(
@@ -929,7 +935,7 @@ class _HomePageState extends State<HomePage> {
                       _buildRateThisSpot(place.name),
                       const SizedBox(height: 20),
                       // ── Reviews List ──
-                      _buildReviewsSection(place.name),
+                      _buildReviewsSection(place.name, place.databaseId),
                       const SizedBox(height: 16),
                     ],
                   ),
@@ -1687,14 +1693,25 @@ class _HomePageState extends State<HomePage> {
                 ),
                 const SizedBox(width: 8),
                 if (place.ratingAvailable && place.rating != null) ...[
-                  const Icon(Icons.star_rounded, color: Color(0xFFFFA726), size: 12),
+                  const Icon(
+                    Icons.star_rounded,
+                    color: Color(0xFFFFA726),
+                    size: 12,
+                  ),
                   const SizedBox(width: 2),
                   Text(
                     place.rating!.toStringAsFixed(1),
-                    style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ] else
-                  const Text('Rating unavailable', style: TextStyle(color: Colors.white70, fontSize: 10)),
+                  const Text(
+                    'Rating unavailable',
+                    style: TextStyle(color: Colors.white70, fontSize: 10),
+                  ),
               ],
             ),
           ],
@@ -2730,7 +2747,10 @@ class _HomePageState extends State<HomePage> {
             child: Center(
               child: Text(
                 'No reviews yet. Be the first to review!',
-                style: TextStyle(color: _P.inkSoft, fontStyle: FontStyle.italic),
+                style: TextStyle(
+                  color: _P.inkSoft,
+                  fontStyle: FontStyle.italic,
+                ),
               ),
             ),
           )
@@ -2741,7 +2761,10 @@ class _HomePageState extends State<HomePage> {
               child: Text(
                 'Destination rating unavailable. Review entries do not provide a verified public average.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: _P.inkSoft, fontStyle: FontStyle.italic),
+                style: TextStyle(
+                  color: _P.inkSoft,
+                  fontStyle: FontStyle.italic,
+                ),
               ),
             ),
           )
@@ -2961,172 +2984,11 @@ class _HomePageState extends State<HomePage> {
   }
 
   // ── Reviews List (Individual review cards with helpful buttons) ──
-  Widget _buildReviewsSection(String placeName) {
-    final reviews = globalReviews[placeName] ?? [];
-    if (reviews.isEmpty) return const SizedBox.shrink();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ListView.separated(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: reviews.length,
-          separatorBuilder: (_, _) => Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Divider(color: Colors.grey.shade200, height: 1),
-          ),
-          itemBuilder: (context, index) {
-            final r = reviews[index];
-            // Format date
-            final diff = DateTime.now().difference(r.date);
-            String dateStr;
-            if (diff.inDays == 0) {
-              dateStr = 'Today';
-            } else if (diff.inDays == 1) {
-              dateStr = 'Yesterday';
-            } else if (diff.inDays < 30) {
-              dateStr = '${diff.inDays} days ago';
-            } else if (diff.inDays < 365) {
-              final months = (diff.inDays / 30).floor();
-              dateStr = '$months month${months > 1 ? 's' : ''} ago';
-            } else {
-              dateStr = '${r.date.day}/${r.date.month}/${r.date.year}';
-            }
-
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Author row with avatar
-                Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 16,
-                      backgroundColor: _P.blue.withValues(alpha: 0.15),
-                      child: Text(
-                        r.authorName[0].toUpperCase(),
-                        style: const TextStyle(
-                          color: _P.blue,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Text(
-                      r.authorName,
-                      style: const TextStyle(
-                        color: _P.deepNavy,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                // Stars + Date
-                Row(
-                  children: [
-                    ...List.generate(5, (i) {
-                      return Icon(
-                        i < r.rating.round()
-                            ? Icons.star_rounded
-                            : Icons.star_border_rounded,
-                        color: _P.blue,
-                        size: 14,
-                      );
-                    }),
-                    const SizedBox(width: 8),
-                    Text(
-                      dateStr,
-                      style: TextStyle(
-                        color: Colors.grey.shade500,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                // Comment
-                Text(
-                  r.comment,
-                  style: const TextStyle(
-                    color: _P.inkSoft,
-                    fontSize: 13.5,
-                    height: 1.45,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                // Helpful section
-                Row(
-                  children: [
-                    Text(
-                      'Was this review helpful?',
-                      style: TextStyle(
-                        color: Colors.grey.shade500,
-                        fontSize: 12,
-                      ),
-                    ),
-                    const Spacer(),
-                    _helpfulButton(
-                      label: 'Yes',
-                      count: r.helpfulYes,
-                      icon: Icons.thumb_up_alt_outlined,
-                      onTap: () {
-                        setState(() => r.helpfulYes++);
-                      },
-                    ),
-                    const SizedBox(width: 8),
-                    _helpfulButton(
-                      label: 'No',
-                      count: r.helpfulNo,
-                      icon: Icons.thumb_down_alt_outlined,
-                      onTap: () {
-                        setState(() => r.helpfulNo++);
-                      },
-                    ),
-                  ],
-                ),
-              ],
-            );
-          },
-        ),
-      ],
-    );
-  }
-
-  Widget _helpfulButton({
-    required String label,
-    required int count,
-    required IconData icon,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          border: Border.all(color: Colors.grey.shade300),
-          borderRadius: BorderRadius.circular(50),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 14, color: Colors.grey.shade600),
-            const SizedBox(width: 4),
-            Text(
-              '$count',
-              style: TextStyle(
-                color: Colors.grey.shade600,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _buildReviewsSection(String placeName, String? destinationId) =>
+      DestinationReviewSection(
+        destinationName: placeName,
+        destinationId: destinationId,
+      );
 
   void _showWriteReviewSheet(String placeName, {int initialRating = 5}) {
     int selectedRating = initialRating;

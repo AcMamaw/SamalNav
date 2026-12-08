@@ -35,6 +35,7 @@ class CarsProvisionalPublicRatingScorer {
   ProvisionalCarsCriterionScore? score(
     CarsPreparedCriterionInput prepared, {
     required DateTime assessedAt,
+    required String authoritativeSourceIdentifier,
   }) {
     if (prepared.criterion != CarsCriterion.publicDestinationRating ||
         prepared.inputStatus != CarsAssessmentInputStatus.available ||
@@ -46,7 +47,8 @@ class CarsProvisionalPublicRatingScorer {
     final rating = destination.rating;
     final retrievedAt = destination.ratingRetrievedAt;
     final freshUntil = destination.ratingFreshUntil;
-    if (destination.source != DestinationRecordSource.database ||
+    if (authoritativeSourceIdentifier.trim().isEmpty ||
+        destination.source != DestinationRecordSource.database ||
         destination.ratingDataState != DestinationRatingDataState.available ||
         destination.ratingVerification !=
             DestinationRatingVerification.verified ||
@@ -56,6 +58,8 @@ class CarsProvisionalPublicRatingScorer {
         rating > 5 ||
         destination.ratingSource == null ||
         destination.ratingSource!.trim().isEmpty ||
+        destination.ratingSource!.trim() !=
+            authoritativeSourceIdentifier.trim() ||
         retrievedAt == null ||
         freshUntil == null ||
         retrievedAt.isAfter(assessedAt) ||

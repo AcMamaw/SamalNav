@@ -60,6 +60,8 @@ void main() {
                 date: start.add(Duration(days: day - 1)),
                 availableDuration: day == (selectedDay ?? -1) ? available : 10,
                 durationUnit: CarsTimeDurationUnit.minutes,
+                sourceReference: 'fixture:explicit-day-allocation',
+                recordedAt: assessedAt,
               ),
           ],
       routeEvidence: omitRoute
@@ -137,6 +139,27 @@ void main() {
     expect(result.score, 0.0);
     expect(CarsScoreContract.accepts(result.score!), isTrue);
   });
+
+  test(
+    'day allocation without source and recorded-time provenance is insufficient',
+    () {
+      final result = calculate(
+        evidence(
+          allocations: [
+            CarsDailyAvailableTimeEvidence(
+              dayNumber: 1,
+              date: DateTime.utc(2026, 11, 28),
+              availableDuration: 60,
+              durationUnit: CarsTimeDurationUnit.minutes,
+            ),
+          ],
+        ),
+      );
+
+      expect(result.status, CarsAvailableTimeScoreStatus.insufficientData);
+      expect(result.score, isNull);
+    },
+  );
 
   test('zero route duration is valid when visit duration is positive', () {
     final result = calculate(evidence(routeDuration: 0, visitDuration: 30));
@@ -321,12 +344,16 @@ void main() {
             date: DateTime.utc(2026, 11, 28),
             availableDuration: 500,
             durationUnit: CarsTimeDurationUnit.minutes,
+            sourceReference: 'fixture:explicit-day-allocation',
+            recordedAt: assessedAt,
           ),
           CarsDailyAvailableTimeEvidence(
             dayNumber: 2,
             date: DateTime.utc(2026, 11, 29),
             availableDuration: 30,
             durationUnit: CarsTimeDurationUnit.minutes,
+            sourceReference: 'fixture:explicit-day-allocation',
+            recordedAt: assessedAt,
           ),
         ],
         routeDuration: 30,

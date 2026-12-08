@@ -43,6 +43,7 @@ class BudgetCostItem {
     required this.retrievedAt,
     required this.freshUntil,
     this.quantity,
+    this.mandatory,
     this.coveredByPackageId,
     Set<BudgetCostComponent> includedComponents = const {},
   }) : includedComponents = Set.unmodifiable(includedComponents);
@@ -77,6 +78,10 @@ class BudgetCostItem {
   /// Required explicitly for per-vehicle, per-room, per-activity and per-item
   /// prices. The assessor never derives vehicle, room, or activity counts.
   final double? quantity;
+
+  /// Null means the source did not establish whether this charge is required
+  /// for the visit. CARS must leave that candidate unscored in that case.
+  final bool? mandatory;
 
   /// A line item may be skipped only when the referenced package explicitly
   /// lists it in [BudgetCostItem.includedComponents] by component.

@@ -233,6 +233,9 @@ class LocalItineraryDraftStore {
           },
     'notes': reservation.notes,
     'verificationLabel': reservationVerificationLabel,
+    'extensionHistory': reservation.extensionHistory
+        .map(_extensionRevisionToJson)
+        .toList(),
     'createdAt': reservation.createdAt.toUtc().toIso8601String(),
     'updatedAt': reservation.updatedAt.toUtc().toIso8601String(),
   };
@@ -320,6 +323,162 @@ class LocalItineraryDraftStore {
       notes: json['notes'] as String?,
       createdAt: _awareDateTime(json['createdAt'], 'reservation.createdAt'),
       updatedAt: _awareDateTime(json['updatedAt'], 'reservation.updatedAt'),
+      extensionHistory: json['extensionHistory'] == null
+          ? const <PreBookedExtensionRevision>[]
+          : _asList(json['extensionHistory'], 'reservation.extensionHistory')
+                .map(
+                  (item) => _extensionRevisionFromJson(
+                    _asMap(item, 'reservation extension revision'),
+                  ),
+                )
+                .toList(),
+    );
+  }
+
+  static Map<String, Object?> _extensionRevisionToJson(
+    PreBookedExtensionRevision revision,
+  ) => {
+    'revisionId': revision.revisionId,
+    'sequence': revision.sequence,
+    'kind': revision.kind.name,
+    'reportedAt': revision.reportedAt.toUtc().toIso8601String(),
+    'itineraryDraftId': revision.itineraryDraftId,
+    'originalTiming': _timingSnapshotToJson(revision.originalTiming),
+    'previousEffectiveTiming': _timingSnapshotToJson(
+      revision.previousEffectiveTiming,
+    ),
+    'reportedTiming': _timingSnapshotToJson(revision.reportedTiming),
+    'reason': revision.reason,
+    'provenance': reservationVerificationLabel,
+  };
+
+  static PreBookedExtensionRevision _extensionRevisionFromJson(
+    Map<String, dynamic> json,
+  ) {
+    if (json['provenance'] != reservationVerificationLabel) {
+      throw const FormatException(
+        'Extension revisions must retain tourist-reported provenance.',
+      );
+    }
+    return PreBookedExtensionRevision(
+      revisionId: _requiredString(json['revisionId'], 'revision.revisionId'),
+      sequence: _requiredInt(json['sequence'], 'revision.sequence'),
+      kind: _enumByName(
+        ReservationExtensionKind.values,
+        json['kind'],
+        'revision.kind',
+      ),
+      reportedAt: _awareDateTime(json['reportedAt'], 'revision.reportedAt'),
+      itineraryDraftId: _requiredString(
+        json['itineraryDraftId'],
+        'revision.itineraryDraftId',
+      ),
+      originalTiming: _timingSnapshotFromJson(
+        _asMap(json['originalTiming'], 'revision.originalTiming'),
+      ),
+      previousEffectiveTiming: _timingSnapshotFromJson(
+        _asMap(
+          json['previousEffectiveTiming'],
+          'revision.previousEffectiveTiming',
+        ),
+      ),
+      reportedTiming: _timingSnapshotFromJson(
+        _asMap(json['reportedTiming'], 'revision.reportedTiming'),
+      ),
+      reason: json['reason'] as String?,
+    );
+  }
+
+  static Map<String, Object?> _timingSnapshotToJson(
+    ReservationTimingSnapshot snapshot,
+  ) => {
+    'appointmentTime': snapshot.appointmentTime == null
+        ? null
+        : {
+            'startsAt': snapshot.appointmentTime!.startsAt
+                .toUtc()
+                .toIso8601String(),
+            'suppliedAs': snapshot.appointmentTime!.suppliedAs.name,
+            'suppliedEndsAt': snapshot.appointmentTime!.suppliedEndsAt
+                ?.toUtc()
+                .toIso8601String(),
+            'suppliedDurationSeconds':
+                snapshot.appointmentTime!.suppliedDurationSeconds,
+            'timeZone': reservationScheduleTimeZone,
+          },
+    'accommodationStay': snapshot.accommodationStay == null
+        ? null
+        : {
+            'checkInDate': snapshot.accommodationStay!.checkInDate
+                .toIso8601String(),
+            'checkOutDate': snapshot.accommodationStay!.checkOutDate
+                .toIso8601String(),
+            'checkInTime': snapshot.accommodationStay!.checkInTime,
+            'checkOutTime': snapshot.accommodationStay!.checkOutTime,
+            'overnightLocationSnapshot':
+                snapshot.accommodationStay!.overnightLocationSnapshot,
+            'timeZone': reservationScheduleTimeZone,
+          },
+  };
+
+  static ReservationTimingSnapshot _timingSnapshotFromJson(
+    Map<String, dynamic> json,
+  ) {
+    final appointment = json['appointmentTime'] == null
+        ? null
+        : _asMap(json['appointmentTime'], 'revision.appointmentTime');
+    final stay = json['accommodationStay'] == null
+        ? null
+        : _asMap(json['accommodationStay'], 'revision.accommodationStay');
+    if (appointment != null &&
+        appointment['timeZone'] != reservationScheduleTimeZone) {
+      throw const FormatException(
+        'Unsupported revision appointment time zone.',
+      );
+    }
+    if (stay != null && stay['timeZone'] != reservationScheduleTimeZone) {
+      throw const FormatException(
+        'Unsupported revision accommodation time zone.',
+      );
+    }
+    return ReservationTimingSnapshot(
+      appointmentTime: appointment == null
+          ? null
+          : ReservationAppointmentTime(
+              startsAt: _awareDateTime(
+                appointment['startsAt'],
+                'revision.appointment.startsAt',
+              ),
+              suppliedAs: _enumByName(
+                AppointmentTimeInputKind.values,
+                appointment['suppliedAs'],
+                'revision.appointment.suppliedAs',
+              ),
+              suppliedEndsAt: appointment['suppliedEndsAt'] == null
+                  ? null
+                  : _awareDateTime(
+                      appointment['suppliedEndsAt'],
+                      'revision.appointment.suppliedEndsAt',
+                    ),
+              suppliedDurationSeconds: _nullableInt(
+                appointment['suppliedDurationSeconds'],
+                'revision.appointment.suppliedDurationSeconds',
+              ),
+            ),
+      accommodationStay: stay == null
+          ? null
+          : ReservationAccommodationStay(
+              checkInDate: ReservationLocalDate.parse(
+                _requiredString(stay['checkInDate'], 'revision.checkInDate'),
+              ),
+              checkOutDate: ReservationLocalDate.parse(
+                _requiredString(stay['checkOutDate'], 'revision.checkOutDate'),
+              ),
+              checkInTime: stay['checkInTime'] as String?,
+              checkOutTime: stay['checkOutTime'] as String?,
+              overnightLocationSnapshot:
+                  stay['overnightLocationSnapshot'] as String?,
+            ),
     );
   }
 

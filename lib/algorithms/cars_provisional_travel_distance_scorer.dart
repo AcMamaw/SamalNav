@@ -11,8 +11,17 @@ enum CarsDistanceUnit { kilometers, miles, meters }
 class CarsDistanceThreshold {
   final double value;
   final CarsDistanceUnit unit;
+  final String? sourceReference;
+  final String? version;
+  final String? applicableDestinationIdentifier;
 
-  const CarsDistanceThreshold({required this.value, required this.unit});
+  const CarsDistanceThreshold({
+    required this.value,
+    required this.unit,
+    this.sourceReference,
+    this.version,
+    this.applicableDestinationIdentifier,
+  });
 }
 
 enum CarsTravelDistanceScoreStatus {
@@ -105,6 +114,14 @@ class CarsProvisionalTravelDistanceScorer {
     if (!dMax.value.isFinite || dMax.value <= 0) {
       return _result(
         CarsTravelDistanceScoreStatus.invalidThreshold,
+        routeLeg: routeLeg,
+        threshold: dMax,
+      );
+    }
+    if (dMax.applicableDestinationIdentifier != null &&
+        dMax.applicableDestinationIdentifier != routeLeg.toDestinationId) {
+      return _result(
+        CarsTravelDistanceScoreStatus.invalidEvidence,
         routeLeg: routeLeg,
         threshold: dMax,
       );

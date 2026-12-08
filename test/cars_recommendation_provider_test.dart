@@ -23,14 +23,16 @@ const _testWeights = <CarsCriterion, double>{
 };
 
 DestinationRecord _destination({
+  String id = _id,
+  String name = 'Test destination',
   DestinationRatingDataState ratingState = DestinationRatingDataState.available,
   DestinationRatingVerification verification =
       DestinationRatingVerification.verified,
   double? rating = 4,
   DestinationRecordSource source = DestinationRecordSource.database,
 }) => DestinationRecord(
-  id: _id,
-  name: 'Test destination',
+  id: id,
+  name: name,
   location: 'Test location',
   lat: 10,
   lng: 10,
@@ -81,10 +83,10 @@ CarsBudgetAssessment _budget({bool complete = true}) => CarsBudgetAssessment(
   costBreakdown: const {},
 );
 
-CarsTravelAssessment _travel({bool complete = true}) {
+CarsTravelAssessment _travel({bool complete = true, String candidateId = _id}) {
   final leg = TravelLegAssessment(
     fromDestinationId: null,
-    toDestinationId: _id,
+    toDestinationId: candidateId,
     kind: TravelLegKind.originToFirstStop,
     straightLineKm: 9,
     routeDistanceKm: complete ? 11 : null,
@@ -126,27 +128,31 @@ CarsAssessmentPreparationInput _input({
   bool withTravel = true,
   bool travelComplete = true,
   bool withCandidateTimeEvidence = true,
-}) => CarsAssessmentPreparationInput(
-  destination: destination ?? _destination(),
-  interestActivityMatch:
-      interest ??
-      CarsInterestActivityMatchAssessment(
-        status: CarsInterestActivityMatchStatus.matched,
-        matchedPreferenceIdentifiers: const {'interest'},
-        matchedActivityIdentifiers: const {'activity'},
-      ),
-  preferencesConfirmed: preferencesConfirmed,
-  weather: _weather(weatherCoverage),
-  budget: withBudget ? _budget(complete: budgetComplete) : null,
-  travel: withTravel ? _travel(complete: travelComplete) : null,
-  availableTimeEvidence: withCandidateTimeEvidence
-      ? _availableTimeEvidence()
-      : null,
-  assessedAt: _now,
-);
+}) {
+  final candidate = destination ?? _destination();
+  return CarsAssessmentPreparationInput(
+    destination: candidate,
+    interestActivityMatch:
+        interest ??
+        CarsInterestActivityMatchAssessment(
+          status: CarsInterestActivityMatchStatus.matched,
+          matchedPreferenceIdentifiers: const {'interest'},
+          matchedActivityIdentifiers: const {'activity'},
+        ),
+    preferencesConfirmed: preferencesConfirmed,
+    weather: _weather(weatherCoverage),
+    budget: withBudget ? _budget(complete: budgetComplete) : null,
+    travel: withTravel
+        ? _travel(complete: travelComplete, candidateId: candidate.id)
+        : null,
+    availableTimeEvidence: withCandidateTimeEvidence
+        ? _availableTimeEvidence(candidateId: candidate.id)
+        : null,
+    assessedAt: _now,
+  );
+}
 
-CarsAvailableTimeEvidence _availableTimeEvidence() {
-  const candidateId = _id;
+CarsAvailableTimeEvidence _availableTimeEvidence({String candidateId = _id}) {
   const origin = TripOrigin(latitude: 9, longitude: 9);
   const destination = TravelCoordinate(10, 10);
   final day = DateTime.utc(2026, 11, 18);
@@ -166,6 +172,8 @@ CarsAvailableTimeEvidence _availableTimeEvidence() {
         date: day,
         availableDuration: 240,
         durationUnit: CarsTimeDurationUnit.minutes,
+        sourceReference: 'fixture:explicit-day-allocation',
+        recordedAt: DateTime.utc(2026, 11, 28),
       ),
     ],
     routeEvidence: CarsCandidateRouteDurationEvidence(
@@ -198,14 +206,17 @@ CarsAvailableTimeEvidence _availableTimeEvidence() {
 }
 
 CarsRecommendationAssessmentRecord _record(
-  CarsAssessmentPreparationInput input,
-) => CarsRecommendationAssessmentRecord(
+  CarsAssessmentPreparationInput input, {
+  CarsRecommendationEligibilityInput? eligibility,
+}) => CarsRecommendationAssessmentRecord(
   assessmentInput: input,
-  eligibility: CarsRecommendationEligibilityInput(
-    existsInDataset: true,
-    approvalStatus: 'approved',
-    accreditationStatus: 'accredited',
-  ),
+  eligibility:
+      eligibility ??
+      CarsRecommendationEligibilityInput(
+        existsInDataset: true,
+        approvalStatus: 'approved',
+        accreditationStatus: 'accredited',
+      ),
 );
 
 class _AssessmentSource implements CarsRecommendationAssessmentSource {
@@ -262,13 +273,55 @@ class _TestPolicy implements CarsApprovedCriterionScoringPolicy {
   }
 }
 
+class _SequentialPolicy implements CarsApprovedCriterionScoringPolicy {
+  final List<Map<CarsCriterion, double>> candidateScores;
+  int _calls = 0;
+
+  _SequentialPolicy(this.candidateScores);
+
+  @override
+  String? approvedRuleReferenceFor(CarsCriterion criterion) =>
+      'synthetic-test-only:${criterion.name}';
+
+  @override
+  double? scoreFor({
+    required CarsCriterion criterion,
+    required Object evidence,
+  }) {
+    final candidateIndex = _calls ~/ CarsCriterion.values.length;
+    _calls++;
+    return candidateScores[candidateIndex][criterion];
+  }
+}
+
+class _OneCandidateFailingPolicy implements CarsApprovedCriterionScoringPolicy {
+  bool _hasFailed = false;
+
+  @override
+  String? approvedRuleReferenceFor(CarsCriterion criterion) =>
+      'synthetic-test-only:${criterion.name}';
+
+  @override
+  double? scoreFor({
+    required CarsCriterion criterion,
+    required Object evidence,
+  }) {
+    if (!_hasFailed) {
+      _hasFailed = true;
+      throw StateError('synthetic candidate scoring failure');
+    }
+    return 0.8;
+  }
+}
+
 PreparedCarsRecommendationProvider _provider({
   required CarsRecommendationAssessmentSource source,
   CarsApprovedCriterionScoringPolicy? policy,
+  Map<CarsCriterion, double>? weights,
 }) => PreparedCarsRecommendationProvider(
   source: source,
   engine: CarsRecommendationEngine(
-    weights: _testWeights,
+    weights: weights ?? _testWeights,
     eligibilityEvaluator: CarsEligibilityEvaluator(
       CarsEligibilityPolicy(
         approvedStatuses: {'approved'},
@@ -340,6 +393,10 @@ void main() {
         expect(
           package.ranking.excluded.single.outcome,
           CarsCandidateOutcome.insufficientData,
+        );
+        expect(
+          package.status,
+          CarsRecommendationRunStatus.missingConfiguration,
         );
         expect(package.ranking.excluded.single.recommendationScore, isNull);
         expect(
@@ -432,7 +489,7 @@ void main() {
         expect(empty.ranking.excluded, isEmpty);
         await expectLater(
           _provider(source: _FailingAssessmentSource()).recommend(_trip()),
-          throwsA(isA<StateError>()),
+          throwsA(isA<CarsRecommendationProviderFailureException>()),
         );
       },
     );
@@ -578,6 +635,328 @@ void main() {
         everyElement(isNull),
       );
     });
+
+    test(
+      'operational weights rank synthetic candidates and retain contributions',
+      () async {
+        const firstId = '10000000-0000-4000-8000-000000000001';
+        const secondId = '20000000-0000-4000-8000-000000000002';
+        final firstScores = <CarsCriterion, double>{
+          CarsCriterion.interestActivityMatch: 1,
+          CarsCriterion.publicDestinationRating: 0.5,
+          CarsCriterion.weatherSuitability: 0,
+          CarsCriterion.budgetCompatibility: 0.8,
+          CarsCriterion.travelDistanceSuitability: 0.25,
+          CarsCriterion.availableTravelTimeCompatibility: 0.5,
+        };
+        final secondScores = {
+          for (final criterion in CarsCriterion.values) criterion: 0.7,
+        };
+        final profile = CarsWeightProfile.operationalOwnerApproved;
+        final package = await _provider(
+          source: _AssessmentSource([
+            _record(
+              _input(
+                destination: _destination(id: firstId, name: 'A'),
+              ),
+            ),
+            _record(
+              _input(
+                destination: _destination(id: secondId, name: 'B'),
+              ),
+            ),
+          ]),
+          weights: profile.weights,
+          policy: _SequentialPolicy([firstScores, secondScores]),
+        ).recommend(_trip());
+
+        expect(profile.weights.values.fold<double>(0, (a, b) => a + b), 1.0);
+        expect(package.ranking.ranked.map((item) => item.destinationId), [
+          secondId,
+          firstId,
+        ]);
+        final first = package.ranking.ranked.last;
+        expect(first.recommendationScore, closeTo(0.505525, 1e-12));
+        expect(first.criterionScores, firstScores);
+        expect(
+          first.weightedContributions![CarsCriterion.interestActivityMatch],
+          0.1548,
+        );
+        expect(
+          first.weightedContributions![CarsCriterion.publicDestinationRating],
+          0.0859,
+        );
+        expect(
+          first.weightedContributions![CarsCriterion.weatherSuitability],
+          0.0,
+        );
+        expect(
+          first.weightedContributions![CarsCriterion.budgetCompatibility],
+          0.1428,
+        );
+        expect(
+          first.weightedContributions![CarsCriterion.travelDistanceSuitability],
+          closeTo(0.040675, 1e-12),
+        );
+        expect(
+          first.weightedContributions![CarsCriterion
+              .availableTravelTimeCompatibility],
+          0.08135,
+        );
+        expect(package.destinations.map((item) => item.id).toSet(), {
+          firstId,
+          secondId,
+        });
+        expect(
+          package.status,
+          CarsRecommendationRunStatus.recommendationsAvailable,
+        );
+      },
+    );
+
+    test(
+      'a genuine zero criterion score is retained as a qualified contribution',
+      () async {
+        final scores = {
+          for (final criterion in CarsCriterion.values) criterion: 1.0,
+          CarsCriterion.weatherSuitability: 0.0,
+        };
+        final package = await _provider(
+          source: _AssessmentSource([_record(_input())]),
+          policy: _TestPolicy(scores: scores),
+          weights: CarsWeightProfile.operationalOwnerApproved.weights,
+        ).recommend(_trip());
+
+        final result = package.ranking.ranked.single;
+        expect(result.criterionScores![CarsCriterion.weatherSuitability], 0.0);
+        expect(
+          result.weightedContributions![CarsCriterion.weatherSuitability],
+          0.0,
+        );
+        expect(result.recommendationScore, closeTo(1 - 0.1695, 1e-12));
+      },
+    );
+
+    test(
+      'unconfirmed preferences remain distinguishable from no preference',
+      () async {
+        final input = _input(
+          preferencesConfirmed: false,
+          interest: CarsInterestActivityMatchAssessment(
+            status: CarsInterestActivityMatchStatus
+                .preferenceConfirmationUnavailable,
+            preferencesConfirmed: false,
+          ),
+        );
+        final package = await _provider(
+          source: _AssessmentSource([_record(input)]),
+          policy: _TestPolicy(),
+        ).recommend(_trip());
+
+        expect(
+          package.status,
+          CarsRecommendationRunStatus.unconfirmedPreferences,
+        );
+        expect(package.ranking.ranked, isEmpty);
+        expect(
+          package.ranking.excluded.single.outcome,
+          CarsCandidateOutcome.insufficientData,
+        );
+        expect(
+          package.assessmentInputs[_id]!.criterionScores[CarsCriterion
+              .interestActivityMatch],
+          isNull,
+        );
+      },
+    );
+
+    test(
+      'confirmed no-preference state is passed to an injected policy, never imputed',
+      () async {
+        final noPreference = CarsInterestActivityMatchAssessment(
+          status: CarsInterestActivityMatchStatus.noPreferenceSelected,
+          preferencesConfirmed: true,
+          preferencesConfirmedAt: _now.subtract(const Duration(minutes: 1)),
+          assessedAt: _now,
+        );
+        final policy = _TestPolicy();
+        final package = await _provider(
+          source: _AssessmentSource([_record(_input(interest: noPreference))]),
+          policy: policy,
+        ).recommend(_trip());
+
+        expect(policy.invoked, CarsCriterion.values.toSet());
+        expect(
+          package.ranking.ranked.single.criterionScores![CarsCriterion
+              .interestActivityMatch],
+          0.8,
+        );
+        expect(
+          package
+              .assessmentInputs[_id]!
+              .criteria[CarsCriterion.interestActivityMatch]!
+              .inputStatus,
+          CarsAssessmentInputStatus.notApplicable,
+        );
+      },
+    );
+
+    test(
+      'one incomplete candidate is reported while a complete candidate ranks',
+      () async {
+        const completeId = '30000000-0000-4000-8000-000000000003';
+        const partialId = '40000000-0000-4000-8000-000000000004';
+        final package = await _provider(
+          source: _AssessmentSource([
+            _record(_input(destination: _destination(id: completeId))),
+            _record(
+              _input(
+                destination: _destination(id: partialId),
+                withBudget: false,
+                withTravel: false,
+                withCandidateTimeEvidence: false,
+                weatherCoverage: WeatherForecastCoverage.unavailable,
+                interest: CarsInterestActivityMatchAssessment(
+                  status: CarsInterestActivityMatchStatus
+                      .unmappedActivityCategoryIdentifiers,
+                ),
+              ),
+            ),
+          ]),
+          policy: _TestPolicy(),
+        ).recommend(_trip());
+
+        expect(package.ranking.ranked.map((item) => item.destinationId), [
+          completeId,
+        ]);
+        expect(package.ranking.excluded.single.destinationId, partialId);
+        expect(
+          package.ranking.excluded.single.outcome,
+          CarsCandidateOutcome.insufficientData,
+        );
+        expect(
+          package.ranking.excluded.single.missingCriteria,
+          containsAll([
+            CarsCriterion.interestActivityMatch.name,
+            CarsCriterion.weatherSuitability.name,
+            CarsCriterion.budgetCompatibility.name,
+            CarsCriterion.travelDistanceSuitability.name,
+            CarsCriterion.availableTravelTimeCompatibility.name,
+          ]),
+        );
+        expect(package.status, CarsRecommendationRunStatus.partialEvidence);
+        expect(
+          package.diagnostics.any((item) => item.destinationId == partialId),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'one candidate scoring failure does not fabricate or block another',
+      () async {
+        const failedId = '50000000-0000-4000-8000-000000000005';
+        const validId = '60000000-0000-4000-8000-000000000006';
+        final package = await _provider(
+          source: _AssessmentSource([
+            _record(_input(destination: _destination(id: failedId))),
+            _record(_input(destination: _destination(id: validId))),
+          ]),
+          policy: _OneCandidateFailingPolicy(),
+        ).recommend(_trip());
+
+        expect(package.ranking.ranked.map((item) => item.destinationId), [
+          validId,
+        ]);
+        expect(package.ranking.excluded.single.destinationId, failedId);
+        expect(
+          package.ranking.excluded.single.outcome,
+          CarsCandidateOutcome.insufficientData,
+        );
+        expect(
+          package.assessmentInputs[failedId]!.criterionScores.values,
+          everyElement(isNull),
+        );
+        expect(
+          package.diagnostics.any(
+            (item) =>
+                item.code == 'candidate_assessment_failed' &&
+                item.destinationId == failedId,
+          ),
+          isTrue,
+        );
+        expect(package.status, CarsRecommendationRunStatus.partialEvidence);
+      },
+    );
+
+    test(
+      'no eligible destinations differs from eligible candidates lacking evidence',
+      () async {
+        final policy = _TestPolicy();
+        final package = await _provider(
+          source: _AssessmentSource([
+            _record(
+              _input(),
+              eligibility: CarsRecommendationEligibilityInput(
+                existsInDataset: true,
+                approvalStatus: 'pending',
+                accreditationStatus: 'accredited',
+              ),
+            ),
+          ]),
+          policy: policy,
+        ).recommend(_trip());
+
+        expect(
+          package.status,
+          CarsRecommendationRunStatus.noEligibleDestinations,
+        );
+        expect(package.ranking.ranked, isEmpty);
+        expect(
+          package.ranking.excluded.single.outcome,
+          CarsCandidateOutcome.ineligible,
+        );
+        expect(package.diagnostics.single.code, 'destination_ineligible');
+        expect(policy.invoked, isEmpty);
+      },
+    );
+
+    test(
+      'an empty source is not reported as zero eligible destinations',
+      () async {
+        final package = await _provider(
+          source: _AssessmentSource(const []),
+          policy: _TestPolicy(),
+        ).recommend(_trip());
+
+        expect(package.ranking.ranked, isEmpty);
+        expect(package.ranking.excluded, isEmpty);
+        expect(
+          package.status,
+          CarsRecommendationRunStatus.insufficientEvidence,
+        );
+      },
+    );
+
+    test(
+      'invalid trip configuration and source failure have distinct provider errors',
+      () async {
+        final provider = _provider(
+          source: _FailingAssessmentSource(),
+          policy: _TestPolicy(),
+        );
+        await expectLater(
+          provider.recommend(
+            TripConfiguration(durationDays: 0, availableHoursPerDay: 0),
+          ),
+          throwsA(isA<CarsRecommendationConfigurationException>()),
+        );
+        await expectLater(
+          provider.recommend(_trip()),
+          throwsA(isA<CarsRecommendationProviderFailureException>()),
+        );
+      },
+    );
 
     test(
       'production default remains unavailable and yields no fabricated package',

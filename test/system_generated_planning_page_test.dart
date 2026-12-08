@@ -54,7 +54,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('cars_provider_unavailable')), findsOneWidget);
     expect(
-      find.textContaining('approved scoring/weight configuration'),
+      find.textContaining('qualified provider is not configured'),
       findsOneWidget,
     );
     await tester.pumpWidget(const SizedBox.shrink());
@@ -345,6 +345,12 @@ void main() {
     await _tapGenerate(tester);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('cars_provider_empty')), findsOneWidget);
+    expect(
+      find.textContaining(
+        'No destination was returned with complete qualified evidence',
+      ),
+      findsOneWidget,
+    );
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(
@@ -360,7 +366,11 @@ void main() {
     await _tapGenerate(tester);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('cars_provider_unavailable')), findsOneWidget);
-    expect(find.textContaining('source offline'), findsOneWidget);
+    expect(
+      find.textContaining('Recommendation evidence could not be loaded'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('source offline'), findsNothing);
   });
 
   testWidgets('loading state is shown while provider resolves', (tester) async {
@@ -386,7 +396,10 @@ void main() {
       const CarsRecommendationUnavailableException('not configured'),
     );
     await tester.pumpAndSettle();
-    expect(find.textContaining('not configured'), findsOneWidget);
+    expect(
+      find.textContaining('qualified provider is not configured'),
+      findsOneWidget,
+    );
   });
 }
 

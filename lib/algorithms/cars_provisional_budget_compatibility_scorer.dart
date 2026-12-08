@@ -22,6 +22,7 @@ class CarsBudgetCompatibilityEvidence {
   final List<BudgetCostItem> costs;
   final Map<BudgetCostComponent, BudgetComponentCoverage> componentCoverage;
   final CarsBudgetAssessment assessment;
+  final bool verifiedFreeEvidence;
 
   CarsBudgetCompatibilityEvidence({
     required this.trip,
@@ -30,6 +31,7 @@ class CarsBudgetCompatibilityEvidence {
     required Map<BudgetCostComponent, BudgetComponentCoverage>
     componentCoverage,
     required this.assessment,
+    required this.verifiedFreeEvidence,
   }) : costs = List.unmodifiable(costs),
        componentCoverage = Map.unmodifiable(componentCoverage);
 }
@@ -81,16 +83,38 @@ class CarsProvisionalBudgetCompatibilityScorer {
     required List<BudgetCostItem> costs,
     required Map<BudgetCostComponent, BudgetComponentCoverage> coverage,
     required DateTime assessedAt,
+    bool verifiedFreeEvidence = false,
   }) {
+    final destinationRelevant = costs.where(
+      (item) =>
+          _destinationCostComponents.contains(item.component) &&
+          item.coveredByPackageId == null,
+    );
+    if (destinationRelevant.any((item) => item.mandatory == null)) {
+      final incompleteAssessment = _assessmentService.assess(
+        trip: _budgetAssessmentTrip(trip, perPersonDestinationVisitBudget),
+        costs: const [],
+        coverage: coverage,
+        now: assessedAt,
+        componentsToAssess: _destinationCostComponents,
+      );
+      return _result(
+        CarsBudgetCompatibilityScoreStatus.incompleteCostEvidence,
+        incompleteAssessment,
+        const ['Mandatory or optional status is missing for a visit cost.'],
+      );
+    }
     final destinationCosts = costs
         .where(
           (item) =>
-              _destinationFeeComponents.contains(item.component) ||
-              (item.component == BudgetCostComponent.packageBundle &&
-                  item.includedComponents.isNotEmpty &&
-                  item.includedComponents.every(
-                    _destinationFeeComponents.contains,
-                  )),
+              item.mandatory == true &&
+                  _destinationFeeComponents.contains(item.component) ||
+              item.mandatory == true &&
+                  (item.component == BudgetCostComponent.packageBundle &&
+                      item.includedComponents.isNotEmpty &&
+                      item.includedComponents.every(
+                        _destinationFeeComponents.contains,
+                      )),
         )
         .toList();
     final assessment = _assessmentService.assess(
@@ -152,6 +176,7 @@ class CarsProvisionalBudgetCompatibilityScorer {
       costs: destinationCosts,
       componentCoverage: coverage,
       assessment: assessment,
+      verifiedFreeEvidence: verifiedFreeEvidence,
     );
     final totalCost = assessment.totalCost;
     final groupSize = assessment.groupSize;
@@ -169,9 +194,10 @@ class CarsProvisionalBudgetCompatibilityScorer {
     }
 
     if (totalCost == 0 &&
-        !destinationCosts.any(
-          (item) => item.amount == 0 && item.coveredByPackageId == null,
-        )) {
+        (!evidence.verifiedFreeEvidence ||
+            !destinationCosts.any(
+              (item) => item.amount == 0 && item.coveredByPackageId == null,
+            ))) {
       return _result(
         CarsBudgetCompatibilityScoreStatus.incompleteCostEvidence,
         assessment,

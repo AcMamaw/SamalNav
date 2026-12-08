@@ -7,6 +7,7 @@ import 'package:samal_nav/models/cars_models.dart';
 import 'package:samal_nav/models/destination_record.dart';
 import 'package:samal_nav/models/itinerary_draft.dart';
 import 'package:samal_nav/screens/tourist_screens/cars_recommendation_review_page.dart';
+import 'package:samal_nav/screens/tourist_screens/system_generated_draft_review_page.dart';
 
 const _recommendedId = '11111111-1111-4111-8111-111111111111';
 const _insufficientId = '22222222-2222-4222-8222-222222222222';
@@ -198,26 +199,26 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('optimize_system_draft')));
     await tester.tap(find.byKey(const Key('optimize_system_draft')));
     await tester.pumpAndSettle();
-    await tester.drag(find.byType(ListView).last, const Offset(0, -800));
-    await tester.pumpAndSettle();
     expect(
       find.byKey(const Key('accept_system_optimized_itinerary')),
+      findsNothing,
+    );
+    expect(
+      find.textContaining(
+        'Qualified routing and scheduling evidence is not configured',
+      ),
       findsOneWidget,
     );
-    await tester.ensureVisible(
-      find.byKey(const Key('accept_system_optimized_itinerary')),
-    );
-    await tester.tap(
-      find.byKey(const Key('accept_system_optimized_itinerary')),
-    );
-    await tester.pumpAndSettle();
-
-    expect(returnedDraft, isNotNull);
-    expect(returnedDraft!.method, PlanningMethod.systemGenerated);
-    expect(returnedDraft!.stage, DraftStage.itineraryReview);
-    expect(returnedDraft!.optimizationResult, isNotNull);
-    expect(returnedDraft!.stops.single.destinationId, _recommendedId);
-    expect(returnedDraft!.carsRunReference?.id, 'cars-run-1');
+    final reviewDraft = tester
+        .widget<SystemGeneratedDraftReviewPage>(
+          find.byType(SystemGeneratedDraftReviewPage),
+        )
+        .draft;
+    expect(reviewDraft.method, PlanningMethod.systemGenerated);
+    expect(reviewDraft.stops.single.destinationId, _recommendedId);
+    expect(reviewDraft.carsRunReference?.id, 'cars-run-1');
+    expect(reviewDraft.optimizationResult, isNull);
+    expect(returnedDraft, isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

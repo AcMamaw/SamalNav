@@ -211,7 +211,7 @@ class TravelDayAssessment {
        limitations = List.unmodifiable(limitations);
 
   bool get hasCompleteRouteData =>
-      availableMinutes != null &&
+      legs.isNotEmpty &&
       legs.every((leg) => leg.state == TravelEstimateState.available);
 }
 

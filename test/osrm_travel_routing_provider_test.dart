@@ -358,6 +358,8 @@ void main() {
               date: request.itineraryDate,
               availableDuration: 60,
               durationUnit: CarsTimeDurationUnit.minutes,
+              sourceReference: 'fixture:explicit-day-allocation',
+              recordedAt: retrievedAt,
             ),
           ],
           routeEvidence: timeRoute,

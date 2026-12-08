@@ -37,6 +37,7 @@ void main() {
     DateTime? freshUntil,
     String? coveredByPackageId,
     Set<BudgetCostComponent> includedComponents = const {},
+    bool? mandatory = true,
   }) => BudgetCostItem(
     id: id,
     component: component,
@@ -50,6 +51,7 @@ void main() {
     quantity: quantity,
     coveredByPackageId: coveredByPackageId,
     includedComponents: includedComponents,
+    mandatory: mandatory,
   );
 
   Map<BudgetCostComponent, BudgetComponentCoverage> coverage({
@@ -81,12 +83,14 @@ void main() {
     TripConfiguration? tripInput,
     List<BudgetCostItem>? costs,
     Map<BudgetCostComponent, BudgetComponentCoverage>? coverageInput,
+    bool verifiedFreeEvidence = false,
   }) => scorer.score(
     trip: tripInput ?? trip(),
     perPersonDestinationVisitBudget: budget,
     costs: costs ?? [cost()],
     coverage: coverageInput ?? coverage(),
     assessedAt: now,
+    verifiedFreeEvidence: verifiedFreeEvidence,
   );
 
   test('verified free destination scores 1.0 and preserves provenance', () {
@@ -94,6 +98,7 @@ void main() {
     final result = score(
       budget: 0,
       costs: [cost(amount: 0, retrievedAt: retrievedAt)],
+      verifiedFreeEvidence: true,
     );
 
     expect(result.status, CarsBudgetCompatibilityScoreStatus.scored);
@@ -170,6 +175,28 @@ void main() {
     expect(result.score, isNull);
     expect(result.reasons, isNotEmpty);
   });
+
+  test(
+    'missing mandatory classification is insufficient and optional charges are excluded',
+    () {
+      final unclassified = score(costs: [cost(mandatory: null)]);
+      final optionalOnly = score(
+        costs: [cost(mandatory: false)],
+        coverageInput: coverage(complete: const {}),
+      );
+
+      expect(
+        unclassified.status,
+        CarsBudgetCompatibilityScoreStatus.incompleteCostEvidence,
+      );
+      expect(unclassified.score, isNull);
+      expect(
+        optionalOnly.status,
+        isNot(CarsBudgetCompatibilityScoreStatus.scored),
+      );
+      expect(optionalOnly.score, isNull);
+    },
+  );
 
   test('unverified cost is rejected with its assessor reason', () {
     final result = score(

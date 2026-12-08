@@ -124,11 +124,17 @@ class CarsProvisionalAvailableTimeScorer {
       allocationForDay.single.availableDuration,
       allocationForDay.single.durationUnit,
     );
-    if (available == null || !available.isFinite || available < 0) {
+    if (available == null ||
+        !available.isFinite ||
+        available < 0 ||
+        allocationForDay.single.sourceReference?.trim().isNotEmpty != true ||
+        allocationForDay.single.recordedAt == null ||
+        allocationForDay.single.recordedAt!.isAfter(assessedAt)) {
       return _result(
         CarsAvailableTimeScoreStatus.insufficientData,
         evidence: evidence,
-        explanation: 'Available minutes must be finite and nonnegative.',
+        explanation:
+            'Available minutes need finite nonnegative values and explicit source/time provenance.',
       );
     }
 

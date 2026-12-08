@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../algorithms/qualified_moga_workflow_service.dart';
 import '../../algorithms/cars_assessment_input_preparer.dart';
 import '../../algorithms/cars_budget_assessment.dart';
 import '../../algorithms/cars_interest_activity_matcher.dart';
@@ -11,6 +12,8 @@ import '../../models/itinerary_draft.dart';
 import '../../models/pre_booked_reservation.dart';
 import '../../services/open_weather_map_service.dart';
 import '../../services/establishment_directory_repository.dart';
+import '../../services/local_itinerary_draft_store.dart';
+import '../../services/cars_recommendation_provider.dart';
 import 'system_generated_draft_review_page.dart';
 import 'pre_booked_reservations_page.dart';
 
@@ -22,10 +25,13 @@ class CarsRecommendationReviewPage extends StatefulWidget {
   final Map<String, CarsPreparedAssessmentInputs> assessmentInputs;
   final TripConfiguration trip;
   final CarsRunReference carsRunReference;
+  final CarsRecommendationRunStatus recommendationStatus;
   final List<PreBookedReservation> preBookedReservations;
   final List<DestinationRecord> destinationsForReservations;
   final ValueChanged<List<PreBookedReservation>>? onReservationsChanged;
   final EstablishmentDirectoryRepository establishmentDirectoryRepository;
+  final QualifiedMogaWorkflowService? qualifiedMogaWorkflow;
+  final LocalItineraryDraftStore? localDraftStore;
 
   const CarsRecommendationReviewPage({
     super.key,
@@ -34,11 +40,15 @@ class CarsRecommendationReviewPage extends StatefulWidget {
     this.assessmentInputs = const {},
     required this.trip,
     required this.carsRunReference,
+    this.recommendationStatus =
+        CarsRecommendationRunStatus.recommendationsAvailable,
     this.preBookedReservations = const [],
     this.destinationsForReservations = const [],
     this.onReservationsChanged,
     this.establishmentDirectoryRepository =
         const UnconfiguredEstablishmentDirectoryRepository(),
+    this.qualifiedMogaWorkflow,
+    this.localDraftStore,
   });
 
   @override
@@ -114,6 +124,8 @@ class _CarsRecommendationReviewPageState
         MaterialPageRoute(
           builder: (_) => SystemGeneratedDraftReviewPage(
             draft: draft,
+            qualifiedWorkflow: widget.qualifiedMogaWorkflow,
+            localDraftStore: widget.localDraftStore,
             destinationsForReservations: widget.destinationsForReservations,
             onReservationsChanged: (reservations) {
               setState(() => _preBookedReservations = reservations);
@@ -185,6 +197,15 @@ class _CarsRecommendationReviewPageState
               ),
             ),
             _buildTripContext(),
+            if (widget.recommendationStatus !=
+                CarsRecommendationRunStatus.recommendationsAvailable)
+              Card(
+                key: const Key('cars_recommendation_run_status'),
+                child: ListTile(
+                  leading: const Icon(Icons.info_outline),
+                  title: Text(widget.recommendationStatus.summary),
+                ),
+              ),
             Card(
               child: ListTile(
                 key: const Key('manage_cars_prebooked'),
@@ -300,6 +321,12 @@ class _CarsRecommendationReviewPageState
     final contributions =
         result.weightedContributions ?? const <CarsCriterion, double>{};
     final recommendationScore = result.recommendationScore;
+    final matchingDestinations = widget.destinations
+        .where((item) => item.id == result.destinationId)
+        .toList(growable: false);
+    final publicRating = matchingDestinations.isEmpty
+        ? null
+        : matchingDestinations.first.availableRating;
     return Card(
       child: Column(
         children: [
@@ -323,6 +350,12 @@ class _CarsRecommendationReviewPageState
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (isSelectable && result.destinationId.isNotEmpty)
+                  Text('Destination ID: ${result.destinationId}'),
+                if (publicRating != null)
+                  Text(
+                    'Public destination rating ${publicRating.toStringAsFixed(1)}/5 (separate from CARS suitability).',
+                  ),
                 Text(result.explanation),
                 const SizedBox(height: 8),
                 for (final criterion in CarsCriterion.values)

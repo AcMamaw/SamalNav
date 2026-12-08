@@ -1,5 +1,7 @@
 import 'cars_interest_activity_matcher.dart';
 
+enum CarsInterestActivityCrosswalkApprovalStatus { pending, approved, rejected }
+
 /// One explicitly reviewed relationship between a canonical profile preference
 /// UUID and an activity category code.
 class CarsInterestActivityCrosswalkEntry {
@@ -22,12 +24,12 @@ class CarsVersionedInterestActivityCrosswalk
     implements
         CarsInterestActivityCategoryMapping,
         CarsInterestActivityCategoryMappingProvenance,
+        CarsInterestActivityCategoryMappingApproval,
         CarsInterestActivityCategoryCoverage {
   final Map<String, Set<String>> _activityCategoriesByPreference;
   final Set<String> _knownActivityCategoryIdentifiers;
 
-  @override
-  final bool isAuthoritative;
+  final CarsInterestActivityCrosswalkApprovalStatus approvalState;
 
   @override
   final String sourceReference;
@@ -41,13 +43,25 @@ class CarsVersionedInterestActivityCrosswalk
   @override
   final DateTime? revokedAt;
 
+  @override
+  final String? approvalReference;
+
+  @override
+  String get approvalStatus => approvalState.name;
+
+  @override
+  bool get isAuthoritative =>
+      approvalState == CarsInterestActivityCrosswalkApprovalStatus.approved &&
+      approvalReference?.trim().isNotEmpty == true;
+
   CarsVersionedInterestActivityCrosswalk({
     required Iterable<CarsInterestActivityCrosswalkEntry> entries,
     required Iterable<String> knownActivityCategoryIdentifiers,
     required this.sourceReference,
     required this.version,
     required this.effectiveAt,
-    required this.isAuthoritative,
+    this.approvalState = CarsInterestActivityCrosswalkApprovalStatus.pending,
+    this.approvalReference,
     this.revokedAt,
   }) : _knownActivityCategoryIdentifiers = _validatedCategoryCodes(
          knownActivityCategoryIdentifiers,
@@ -58,6 +72,14 @@ class CarsVersionedInterestActivityCrosswalk
     }
     if (version.trim().isEmpty) {
       throw ArgumentError.value(version, 'version');
+    }
+    if (approvalState == CarsInterestActivityCrosswalkApprovalStatus.approved &&
+        approvalReference?.trim().isNotEmpty != true) {
+      throw ArgumentError.value(
+        approvalReference,
+        'approvalReference',
+        'An approved crosswalk requires a traceable approval reference.',
+      );
     }
     if (revokedAt != null && revokedAt!.isBefore(effectiveAt)) {
       throw ArgumentError('revokedAt cannot precede effectiveAt.');

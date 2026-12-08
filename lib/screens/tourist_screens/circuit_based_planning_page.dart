@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../algorithms/circuit_planning_draft_builder.dart';
+import '../../algorithms/qualified_moga_workflow_service.dart';
 import '../../models/destination_record.dart';
 import '../../models/itinerary_draft.dart';
 import '../../models/pre_booked_reservation.dart';
@@ -19,6 +20,7 @@ class CircuitBasedPlanningPage extends StatefulWidget {
   final TourismCircuitRepository? repository;
   final LocalItineraryDraftStore? localDraftStore;
   final ItineraryDraft? initialDraft;
+  final QualifiedMogaWorkflowService? qualifiedMogaWorkflow;
   final EstablishmentDirectoryRepository establishmentDirectoryRepository;
 
   const CircuitBasedPlanningPage({
@@ -28,6 +30,7 @@ class CircuitBasedPlanningPage extends StatefulWidget {
     this.repository,
     this.localDraftStore,
     this.initialDraft,
+    this.qualifiedMogaWorkflow,
     this.establishmentDirectoryRepository =
         const UnconfiguredEstablishmentDirectoryRepository(),
   });
@@ -280,6 +283,8 @@ class _CircuitBasedPlanningPageState extends State<CircuitBasedPlanningPage> {
       MaterialPageRoute(
         builder: (_) => SystemGeneratedDraftReviewPage(
           draft: draft,
+          qualifiedWorkflow: widget.qualifiedMogaWorkflow,
+          localDraftStore: widget.localDraftStore,
           destinationsForReservations: widget.destinations,
           establishmentDirectoryRepository:
               widget.establishmentDirectoryRepository,

@@ -77,6 +77,7 @@ void main() {
       final result = scorer.score(
         prepareRating(rating: 0),
         assessedAt: assessedAt,
+        authoritativeSourceIdentifier: 'approved rating source',
       );
 
       expect(result, isNotNull);
@@ -90,6 +91,7 @@ void main() {
       final result = scorer.score(
         prepareRating(rating: 2.5),
         assessedAt: assessedAt,
+        authoritativeSourceIdentifier: 'approved rating source',
       );
 
       expect(result!.value, 0.5);
@@ -101,6 +103,7 @@ void main() {
       final result = scorer.score(
         prepareRating(rating: 5),
         assessedAt: assessedAt,
+        authoritativeSourceIdentifier: 'approved rating source',
       );
 
       expect(result!.value, 1.0);
@@ -113,6 +116,7 @@ void main() {
           scorer.score(
             preparedRatingWithDirectEvidence(rating),
             assessedAt: assessedAt,
+            authoritativeSourceIdentifier: 'approved rating source',
           ),
           isNull,
         );
@@ -129,6 +133,7 @@ void main() {
           scorer.score(
             preparedRatingWithDirectEvidence(rating),
             assessedAt: assessedAt,
+            authoritativeSourceIdentifier: 'approved rating source',
           ),
           isNull,
         );
@@ -139,28 +144,56 @@ void main() {
       final prepared = prepareRating(includeRating: false);
 
       expect(prepared.inputStatus, CarsAssessmentInputStatus.unavailable);
-      expect(scorer.score(prepared, assessedAt: assessedAt), isNull);
+      expect(
+        scorer.score(
+          prepared,
+          assessedAt: assessedAt,
+          authoritativeSourceIdentifier: 'approved rating source',
+        ),
+        isNull,
+      );
     });
 
     test('unverified rating produces no score', () {
       final prepared = prepareRating(verified: false);
 
       expect(prepared.inputStatus, CarsAssessmentInputStatus.insufficientData);
-      expect(scorer.score(prepared, assessedAt: assessedAt), isNull);
+      expect(
+        scorer.score(
+          prepared,
+          assessedAt: assessedAt,
+          authoritativeSourceIdentifier: 'approved rating source',
+        ),
+        isNull,
+      );
     });
 
     test('default-like zero without verification produces no score', () {
       final prepared = prepareRating(rating: 0, verified: false);
 
       expect(prepared.inputStatus, CarsAssessmentInputStatus.insufficientData);
-      expect(scorer.score(prepared, assessedAt: assessedAt), isNull);
+      expect(
+        scorer.score(
+          prepared,
+          assessedAt: assessedAt,
+          authoritativeSourceIdentifier: 'approved rating source',
+        ),
+        isNull,
+      );
     });
 
     test('stale rating produces no score', () {
       final prepared = prepareRating(freshUntil: DateTime.utc(2026, 11, 18, 4));
 
       expect(prepared.inputStatus, CarsAssessmentInputStatus.stale);
-      expect(scorer.score(prepared, assessedAt: assessedAt), isNull);
+      expect(
+        scorer.score(
+          prepared,
+          assessedAt: assessedAt,
+          authoritativeSourceIdentifier: 'approved rating source',
+        ),
+        isNull,
+      );
     });
 
     test('rating freshness is rechecked at scoring time', () {
@@ -168,7 +201,11 @@ void main() {
 
       expect(prepared.inputStatus, CarsAssessmentInputStatus.available);
       expect(
-        scorer.score(prepared, assessedAt: DateTime.utc(2026, 11, 19)),
+        scorer.score(
+          prepared,
+          assessedAt: DateTime.utc(2026, 11, 19),
+          authoritativeSourceIdentifier: 'approved rating source',
+        ),
         isNull,
       );
     });
@@ -188,16 +225,39 @@ void main() {
       );
 
       expect(atLimit.inputStatus, CarsAssessmentInputStatus.available);
-      expect(scorer.score(atLimit, assessedAt: assessedAt)!.value, 0.5);
+      expect(
+        scorer
+            .score(
+              atLimit,
+              assessedAt: assessedAt,
+              authoritativeSourceIdentifier: 'approved rating source',
+            )!
+            .value,
+        0.5,
+      );
       expect(beyondLimit.inputStatus, CarsAssessmentInputStatus.available);
-      expect(scorer.score(beyondLimit, assessedAt: assessedAt), isNull);
+      expect(
+        scorer.score(
+          beyondLimit,
+          assessedAt: assessedAt,
+          authoritativeSourceIdentifier: 'approved rating source',
+        ),
+        isNull,
+      );
     });
 
     test('invalid rating produces no score', () {
       final prepared = prepareRating(rating: 5.1);
 
       expect(prepared.inputStatus, CarsAssessmentInputStatus.invalid);
-      expect(scorer.score(prepared, assessedAt: assessedAt), isNull);
+      expect(
+        scorer.score(
+          prepared,
+          assessedAt: assessedAt,
+          authoritativeSourceIdentifier: 'approved rating source',
+        ),
+        isNull,
+      );
     });
 
     test('fallback rating is never accepted as public rating evidence', () {
@@ -206,7 +266,14 @@ void main() {
       );
 
       expect(prepared.inputStatus, CarsAssessmentInputStatus.unsupported);
-      expect(scorer.score(prepared, assessedAt: assessedAt), isNull);
+      expect(
+        scorer.score(
+          prepared,
+          assessedAt: assessedAt,
+          authoritativeSourceIdentifier: 'approved rating source',
+        ),
+        isNull,
+      );
     });
 
     test('valid result preserves rating source and retrieval metadata', () {
@@ -215,12 +282,34 @@ void main() {
       final result = scorer.score(
         prepareRating(retrievedAt: retrievedAt, freshUntil: freshUntil),
         assessedAt: assessedAt,
+        authoritativeSourceIdentifier: 'approved rating source',
       );
 
       expect(result, isNotNull);
       expect(result!.evidence.ratingSource, 'approved rating source');
       expect(result.evidence.ratingRetrievedAt, retrievedAt);
       expect(result.evidence.ratingFreshUntil, freshUntil);
+    });
+
+    test('configured authoritative source must exactly match the evidence', () {
+      final prepared = prepareRating();
+
+      expect(
+        scorer.score(
+          prepared,
+          assessedAt: assessedAt,
+          authoritativeSourceIdentifier: 'different-source',
+        ),
+        isNull,
+      );
+      expect(
+        scorer.score(
+          prepared,
+          assessedAt: assessedAt,
+          authoritativeSourceIdentifier: '  ',
+        ),
+        isNull,
+      );
     });
 
     test('non-rating criterion evidence cannot be scored by this policy', () {
@@ -235,7 +324,14 @@ void main() {
         criterionScore: null,
       );
 
-      expect(scorer.score(wrongCriterion, assessedAt: assessedAt), isNull);
+      expect(
+        scorer.score(
+          wrongCriterion,
+          assessedAt: assessedAt,
+          authoritativeSourceIdentifier: 'approved rating source',
+        ),
+        isNull,
+      );
     });
   });
 }

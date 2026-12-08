@@ -73,6 +73,105 @@ void main() {
   );
 
   test(
+    'extension history appends and round-trips without changing accepted timing',
+    () async {
+      final originalTime = ReservationAppointmentTime(
+        startsAt: DateTime.utc(2026, 2, 10, 2),
+        suppliedAs: AppointmentTimeInputKind.endTime,
+        suppliedEndsAt: DateTime.utc(2026, 2, 10, 3),
+      );
+      final original = _reservation('extension', appointmentTime: originalTime);
+      final firstReport = ReservationAppointmentTime(
+        startsAt: originalTime.startsAt,
+        suppliedAs: AppointmentTimeInputKind.endTime,
+        suppliedEndsAt: DateTime.utc(2026, 2, 10, 3, 30),
+      );
+      final secondReport = ReservationAppointmentTime(
+        startsAt: originalTime.startsAt,
+        suppliedAs: AppointmentTimeInputKind.endTime,
+        suppliedEndsAt: DateTime.utc(2026, 2, 10, 4),
+      );
+      final withReservation = _draft().addPreBookedReservation(original);
+      final oneRevision = withReservation.recordPreBookedExtension(
+        reservationId: original.id,
+        kind: ReservationExtensionKind.planned,
+        reportedTiming: ReservationTimingSnapshot(appointmentTime: firstReport),
+        reportedAt: DateTime.utc(2026, 2, 9),
+        revisionId: 'extension-revision-1',
+      );
+      final twoRevisions = oneRevision.recordPreBookedExtension(
+        reservationId: original.id,
+        kind: ReservationExtensionKind.actual,
+        reportedTiming: ReservationTimingSnapshot(
+          appointmentTime: secondReport,
+        ),
+        reportedAt: DateTime.utc(2026, 2, 10, 4, 30),
+        reason: 'Tourist-reported actual extension',
+        revisionId: 'extension-revision-2',
+      );
+      expect(
+        twoRevisions.preBookedReservations.single.appointmentTime!.intervalEnd,
+        originalTime.intervalEnd,
+      );
+      await store.saveDraft(twoRevisions);
+
+      final reopened = store.readDraft(twoRevisions.id)!;
+      final stored = reopened.preBookedReservations.single;
+      expect(stored.appointmentTime!.intervalEnd, originalTime.intervalEnd);
+      expect(stored.extensionHistory, hasLength(2));
+      expect(stored.extensionHistory.map((revision) => revision.sequence), [
+        1,
+        2,
+      ]);
+      expect(
+        stored
+            .extensionHistory
+            .last
+            .previousEffectiveTiming
+            .appointmentTime!
+            .intervalEnd,
+        firstReport.intervalEnd,
+      );
+      expect(
+        stored.effectiveReportedTiming.appointmentTime!.intervalEnd,
+        secondReport.intervalEnd,
+      );
+      expect(
+        stored.extensionHistory.last.kind,
+        ReservationExtensionKind.actual,
+      );
+      expect(
+        stored.extensionHistory.last.reason,
+        'Tourist-reported actual extension',
+      );
+    },
+  );
+
+  test(
+    'legacy arrangement payload without extension history remains readable',
+    () async {
+      final draft = _draft().addPreBookedReservation(
+        _reservation('legacy-extension'),
+      );
+      await store.saveDraft(draft);
+      final key = 'draft:${draft.id}';
+      final record = jsonDecode(draftBox.get(key)!) as Map<String, dynamic>;
+      final storedDraft = record['draft'] as Map<String, dynamic>;
+      final reservations =
+          storedDraft['preBookedReservations'] as List<dynamic>;
+      (reservations.single as Map<String, dynamic>).remove('extensionHistory');
+      await draftBox.put(key, jsonEncode(record));
+
+      final reopened = store.readDraft(draft.id)!;
+      expect(reopened.preBookedReservations.single.extensionHistory, isEmpty);
+      expect(
+        reopened.preBookedReservations.single.effectiveReportedTiming.hasTiming,
+        isFalse,
+      );
+    },
+  );
+
+  test(
     'editing and saving replaces the same draft without losing stop metadata',
     () async {
       final original = _draft().addPreBookedReservation(

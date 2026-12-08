@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../algorithms/qualified_moga_workflow_service.dart';
 import '../../models/itinerary_draft.dart';
 import '../../models/destination_record.dart';
 import '../../models/pre_booked_reservation.dart';
@@ -7,6 +8,7 @@ import '../../services/cars_recommendation_provider.dart';
 import '../../services/tourist_planning_profile_service.dart';
 import '../../services/tourist_planning_profile_trip_adapter.dart';
 import '../../services/establishment_directory_repository.dart';
+import '../../services/local_itinerary_draft_store.dart';
 import 'cars_recommendation_review_page.dart';
 import 'planning_preferences_page.dart';
 import 'pre_booked_reservations_page.dart';
@@ -21,6 +23,8 @@ class SystemGeneratedPlanningPage extends StatefulWidget {
   final TouristPlanningProfileService? profileService;
   final List<DestinationRecord> destinations;
   final EstablishmentDirectoryRepository establishmentDirectoryRepository;
+  final QualifiedMogaWorkflowService? qualifiedMogaWorkflow;
+  final LocalItineraryDraftStore? localDraftStore;
 
   const SystemGeneratedPlanningPage({
     super.key,
@@ -30,6 +34,8 @@ class SystemGeneratedPlanningPage extends StatefulWidget {
     this.destinations = const [],
     this.establishmentDirectoryRepository =
         const UnconfiguredEstablishmentDirectoryRepository(),
+    this.qualifiedMogaWorkflow,
+    this.localDraftStore,
   });
 
   @override
@@ -45,9 +51,60 @@ class _SystemGeneratedPlanningPageState
   bool _loading = false;
   String? _error;
   bool _empty = false;
+  CarsRecommendationRunStatus _emptyStatus =
+      CarsRecommendationRunStatus.noEligibleDestinations;
   bool _hasStartedRecommendations = false;
   TripConfiguration? _recommendationTrip;
   List<PreBookedReservation> _preBookedReservations = const [];
+  int _requestGeneration = 0;
+  int _profileGeneration = 0;
+  String? _profileContextKey;
+
+  @override
+  void didUpdateWidget(covariant SystemGeneratedPlanningPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_sameTripContext(oldWidget.trip, widget.trip) ||
+        !identical(oldWidget.provider, widget.provider)) {
+      _requestGeneration++;
+      setState(() {
+        _loading = false;
+        _error = null;
+        _empty = false;
+        _hasStartedRecommendations = false;
+        _recommendationTrip = null;
+      });
+    }
+  }
+
+  bool _sameTripContext(TripConfiguration left, TripConfiguration right) {
+    final sameDate = left.startDate?.toUtc() == right.startDate?.toUtc();
+    final sameOrigin =
+        left.origin?.latitude == right.origin?.latitude &&
+        left.origin?.longitude == right.origin?.longitude &&
+        left.origin?.label == right.origin?.label;
+    final sameTransfers =
+        left.requiredTransfers.length == right.requiredTransfers.length &&
+        List.generate(left.requiredTransfers.length, (index) {
+          final a = left.requiredTransfers[index];
+          final b = right.requiredTransfers[index];
+          return a.fromDestinationId == b.fromDestinationId &&
+              a.toDestinationId == b.toDestinationId &&
+              a.kind == b.kind;
+        }).every((same) => same);
+    return sameDate &&
+        left.durationDays == right.durationDays &&
+        left.availableHoursPerDay == right.availableHoursPerDay &&
+        left.budgetMinimum == right.budgetMinimum &&
+        left.budgetMaximum == right.budgetMaximum &&
+        left.budgetBasis == right.budgetBasis &&
+        left.currency == right.currency &&
+        left.totalGroupSize == right.totalGroupSize &&
+        left.childrenCount == right.childrenCount &&
+        left.eldersCount == right.eldersCount &&
+        sameOrigin &&
+        left.travelMode == right.travelMode &&
+        sameTransfers;
+  }
 
   Future<void> _manageReservations() async {
     final updated = await Navigator.of(context)
@@ -76,24 +133,59 @@ class _SystemGeneratedPlanningPageState
       widget.profileService ?? TouristPlanningProfileService();
 
   Future<void> _loadProfile() async {
+    final generation = ++_profileGeneration;
     setState(() {
       _profileLoading = true;
       _profileError = null;
     });
     try {
       final snapshot = await _profileService.fetchCurrent();
-      if (!mounted) return;
+      if (!mounted || generation != _profileGeneration) return;
+      final nextKey = _profileKey(snapshot);
+      final profileChanged =
+          _profileContextKey != null && _profileContextKey != nextKey;
+      if (profileChanged) _invalidateRecommendationContext();
       setState(() {
         _profileSnapshot = snapshot;
+        _profileContextKey = nextKey;
         _profileLoading = false;
       });
     } on Object catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _profileGeneration) return;
       setState(() {
         _profileLoading = false;
-        _profileError = error.toString();
+        _profileError = _safeProviderMessage(error);
       });
     }
+  }
+
+  String _profileKey(TouristPlanningProfileSnapshot? snapshot) {
+    if (snapshot == null) return 'missing-profile';
+    final profile = snapshot.profile;
+    return <Object?>[
+      snapshot.preferencesConfirmed,
+      snapshot.preferencesConfirmedAt?.toUtc().toIso8601String(),
+      profile.preferredCategories?.join(','),
+      profile.budgetMin,
+      profile.budgetMax,
+      profile.availableHoursPerDay,
+      profile.tripDurationDays,
+      profile.numberOfTourists,
+      profile.childrenCount,
+      profile.eldersCount,
+      profile.currentLat,
+      profile.currentLng,
+      profile.travelMode,
+    ].join('|');
+  }
+
+  void _invalidateRecommendationContext() {
+    _requestGeneration++;
+    _loading = false;
+    _error = null;
+    _empty = false;
+    _hasStartedRecommendations = false;
+    _recommendationTrip = null;
   }
 
   Future<void> _reviewPreferences() async {
@@ -106,6 +198,7 @@ class _SystemGeneratedPlanningPageState
   }
 
   Future<void> _loadRecommendations({bool useConfirmedProfile = true}) async {
+    if (_loading) return;
     final snapshot = _profileSnapshot;
     final trip = useConfirmedProfile && snapshot != null
         ? const TouristPlanningProfileTripAdapter().applyConfirmedDefaults(
@@ -113,6 +206,7 @@ class _SystemGeneratedPlanningPageState
             currentTrip: widget.trip,
           )
         : widget.trip;
+    final generation = ++_requestGeneration;
     setState(() {
       _loading = true;
       _error = null;
@@ -122,11 +216,12 @@ class _SystemGeneratedPlanningPageState
     });
     try {
       final package = await widget.provider.recommend(trip);
-      if (!mounted) return;
+      if (!mounted || generation != _requestGeneration) return;
       if (package.ranking.ranked.isEmpty && package.ranking.excluded.isEmpty) {
         setState(() {
           _loading = false;
           _empty = true;
+          _emptyStatus = package.status;
         });
         return;
       }
@@ -137,12 +232,15 @@ class _SystemGeneratedPlanningPageState
             ranking: package.ranking,
             destinations: package.destinations,
             assessmentInputs: package.assessmentInputs,
+            recommendationStatus: package.status,
             trip: trip,
             carsRunReference: package.runReference,
             preBookedReservations: _preBookedReservations,
             destinationsForReservations: widget.destinations,
             establishmentDirectoryRepository:
                 widget.establishmentDirectoryRepository,
+            qualifiedMogaWorkflow: widget.qualifiedMogaWorkflow,
+            localDraftStore: widget.localDraftStore,
             onReservationsChanged: (reservations) {
               setState(() => _preBookedReservations = reservations);
             },
@@ -150,19 +248,37 @@ class _SystemGeneratedPlanningPageState
         ),
       );
       if (!mounted) return;
+      if (generation != _requestGeneration) {
+        // The trip or preference context changed while the review route was
+        // open. The returned draft belongs to the older assessment.
+        return;
+      }
       if (reviewed != null) {
         Navigator.of(context).pop(reviewed);
       } else {
         setState(() => _loading = false);
       }
     } on Object catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _requestGeneration) return;
       setState(() {
         _loading = false;
-        _error = error.toString();
+        _error = _safeProviderMessage(error);
       });
     }
   }
+
+  String _safeProviderMessage(Object error) => switch (error) {
+    CarsRecommendationUnavailableException() =>
+      'System-generated recommendations are unavailable because a qualified provider is not configured. No substitute scores were generated.',
+    CarsRecommendationConfigurationException() =>
+      'The trip context or scoring configuration is incomplete. Review your trip settings and try again.',
+    CarsRecommendationProviderFailureException() =>
+      'Recommendation evidence could not be loaded. Please retry or review your trip settings.',
+    _ =>
+      'Recommendation evidence could not be loaded. Please retry or review your trip settings.',
+  };
+
+  String get _emptyStatusMessage => _emptyStatus.summary;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -253,13 +369,10 @@ class _SystemGeneratedPlanningPageState
               key: const Key('cars_provider_empty'),
               child: Column(
                 children: [
-                  const ListTile(
+                  ListTile(
                     leading: Icon(Icons.info_outline),
-                    title: Text('No recommendation results are available.'),
-                    subtitle: Text(
-                      'No destinations were ranked or excluded. Try again when '
-                      'the CARS data provider is available.',
-                    ),
+                    title: Text('No qualified recommendations are available.'),
+                    subtitle: Text(_emptyStatusMessage),
                   ),
                   OutlinedButton.icon(
                     key: const Key('retry_cars_empty'),

@@ -21,12 +21,16 @@ class CarsDailyAvailableTimeEvidence {
   final DateTime date;
   final double availableDuration;
   final CarsTimeDurationUnit durationUnit;
+  final String? sourceReference;
+  final DateTime? recordedAt;
 
   const CarsDailyAvailableTimeEvidence({
     required this.dayNumber,
     required this.date,
     required this.availableDuration,
     required this.durationUnit,
+    this.sourceReference,
+    this.recordedAt,
   });
 }
 
@@ -46,6 +50,7 @@ class CarsCandidateRouteDurationEvidence {
   final CarsTimeEvidenceQualification qualification;
   final DateTime retrievedAt;
   final DateTime? validUntil;
+  final TravelRouteEstimate? sourceEstimate;
 
   const CarsCandidateRouteDurationEvidence({
     required this.candidateDestinationIdentifier,
@@ -60,6 +65,7 @@ class CarsCandidateRouteDurationEvidence {
     required this.qualification,
     required this.retrievedAt,
     required this.validUntil,
+    this.sourceEstimate,
   });
 
   /// Copies route provenance from an OSRM/provider result without deciding
@@ -85,6 +91,7 @@ class CarsCandidateRouteDurationEvidence {
     qualification: qualification,
     retrievedAt: estimate.retrievedAt,
     validUntil: estimate.freshUntil,
+    sourceEstimate: estimate,
   );
 }
 

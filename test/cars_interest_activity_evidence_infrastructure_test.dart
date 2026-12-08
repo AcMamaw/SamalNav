@@ -101,6 +101,28 @@ void main() {
       expect(result.status, CarsInterestActivityMatchStatus.mappingInvalid);
     });
 
+    test('pending and rejected crosswalks cannot support a score', () {
+      final pending = _assess(
+        mapping: _mapping(
+          approvalState: CarsInterestActivityCrosswalkApprovalStatus.pending,
+        ),
+        activityEvidence: _completeEvidence([_record('a1', categoryA)]),
+      );
+      final rejected = _assess(
+        mapping: _mapping(
+          approvalState: CarsInterestActivityCrosswalkApprovalStatus.rejected,
+        ),
+        activityEvidence: _completeEvidence([_record('a1', categoryA)]),
+      );
+
+      expect(pending.status, CarsInterestActivityMatchStatus.mappingUnapproved);
+      expect(rejected.status, CarsInterestActivityMatchStatus.mappingRejected);
+      expect(pending.mappingApprovalStatus, 'pending');
+      expect(pending.mappingWasAuthoritative, isFalse);
+      expect(rejected.mappingApprovalStatus, 'rejected');
+      expect(rejected.mappingWasAuthoritative, isFalse);
+    });
+
     test('a complete unmapped activity category is insufficient evidence', () {
       final result = _assess(
         activityEvidence: _completeEvidence([_record('a1', 'unknown-code')]),
@@ -382,6 +404,8 @@ CarsVersionedInterestActivityCrosswalk _mapping({
   ],
   DateTime? effectiveAt,
   DateTime? revokedAt,
+  CarsInterestActivityCrosswalkApprovalStatus approvalState =
+      CarsInterestActivityCrosswalkApprovalStatus.approved,
 }) => CarsVersionedInterestActivityCrosswalk(
   entries: entries,
   knownActivityCategoryIdentifiers: const [categoryA, categoryB, categoryOther],
@@ -389,7 +413,11 @@ CarsVersionedInterestActivityCrosswalk _mapping({
   version: 'synthetic-v1',
   effectiveAt: effectiveAt ?? DateTime.utc(2026, 1, 1),
   revokedAt: revokedAt,
-  isAuthoritative: true,
+  approvalState: approvalState,
+  approvalReference:
+      approvalState == CarsInterestActivityCrosswalkApprovalStatus.approved
+      ? 'synthetic test approval'
+      : null,
 );
 
 CarsInterestActivityMatchAssessment _assess({

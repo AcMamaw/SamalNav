@@ -33,6 +33,8 @@ CarsAvailableTimeEvidence availableTimeEvidence() {
         date: start,
         availableDuration: 240,
         durationUnit: CarsTimeDurationUnit.minutes,
+        sourceReference: 'fixture:explicit-day-allocation',
+        recordedAt: DateTime.utc(2026, 11, 28),
       ),
     ],
     routeEvidence: CarsCandidateRouteDurationEvidence(
@@ -561,23 +563,29 @@ void main() {
       }
     });
 
-    test('no selected preference is not an assumed match or zero score', () {
-      final prepared = prepare(
-        completeInput(
-          interest: CarsInterestActivityMatchAssessment(
-            status: CarsInterestActivityMatchStatus.noPreferenceSelected,
+    test(
+      'confirmed no preference stays explicit and awaits a policy score',
+      () {
+        final prepared = prepare(
+          completeInput(
+            interest: CarsInterestActivityMatchAssessment(
+              status: CarsInterestActivityMatchStatus.noPreferenceSelected,
+              preferencesConfirmed: true,
+              preferencesConfirmedAt: _now.subtract(const Duration(minutes: 1)),
+              assessedAt: _now,
+            ),
           ),
-        ),
-      );
-      expect(
-        prepared.criteria[CarsCriterion.interestActivityMatch]!.inputStatus,
-        CarsAssessmentInputStatus.notApplicable,
-      );
-      expect(
-        prepared.criterionScores[CarsCriterion.interestActivityMatch],
-        isNull,
-      );
-    });
+        );
+        expect(
+          prepared.criteria[CarsCriterion.interestActivityMatch]!.inputStatus,
+          CarsAssessmentInputStatus.notApplicable,
+        );
+        expect(
+          prepared.criterionScores[CarsCriterion.interestActivityMatch],
+          isNull,
+        );
+      },
+    );
 
     test(
       'invalid policy output is rejected instead of passed to the engine',

@@ -317,7 +317,8 @@ CarsInterestActivityRecordEvidence _record(
 class _Mapping
     implements
         CarsInterestActivityCategoryMapping,
-        CarsInterestActivityCategoryMappingProvenance {
+        CarsInterestActivityCategoryMappingProvenance,
+        CarsInterestActivityCategoryMappingApproval {
   _Mapping({this.revokedAt});
 
   @override
@@ -326,6 +327,10 @@ class _Mapping
   String get sourceReference => 'synthetic mapping';
   @override
   String get version => 'fixture-v1';
+  @override
+  String get approvalStatus => 'approved';
+  @override
+  String get approvalReference => 'synthetic test approval';
   @override
   DateTime get effectiveAt => DateTime.utc(2026, 1, 1);
   @override

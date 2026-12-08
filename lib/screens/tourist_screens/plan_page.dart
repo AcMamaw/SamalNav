@@ -1,10 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../theme/palette.dart';
 import '../../algorithms/moga_engine.dart';
-import '../../algorithms/manual_selection_moga_adapter.dart';
+import '../../algorithms/qualified_moga_workflow_service.dart';
 import '../../algorithms/manual_selection_workflow.dart';
-import '../../state/app_state.dart';
-import 'plan_results_page.dart';
 import '../../models/review.dart';
 import '../../models/destination_record.dart';
 import '../../models/itinerary_draft.dart';
@@ -14,10 +12,12 @@ import '../../services/local_itinerary_draft_store.dart';
 import '../../services/cars_recommendation_provider.dart';
 import '../../services/tourist_planning_profile_service.dart';
 import '../../services/establishment_directory_repository.dart';
+import '../../widgets/destination_review_section.dart';
 import 'system_generated_planning_page.dart';
 import 'pre_booked_reservations_page.dart';
 import 'establishment_directory_page.dart';
 import 'circuit_based_planning_page.dart';
+import 'system_generated_draft_review_page.dart';
 
 typedef _P = AppPalette;
 
@@ -33,6 +33,7 @@ class PlanPage extends StatefulWidget {
   final CarsRecommendationProvider? carsRecommendationProvider;
   final TouristPlanningProfileService? touristPlanningProfileService;
   final EstablishmentDirectoryRepository establishmentDirectoryRepository;
+  final QualifiedMogaWorkflowService? qualifiedMogaWorkflow;
 
   const PlanPage({
     super.key,
@@ -44,6 +45,7 @@ class PlanPage extends StatefulWidget {
     this.touristPlanningProfileService,
     this.establishmentDirectoryRepository =
         const UnconfiguredEstablishmentDirectoryRepository(),
+    this.qualifiedMogaWorkflow,
   });
 
   @override
@@ -83,8 +85,6 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
   // Itinerary Escape: one selection set + one search query PER day.
   final List<Set<String>> _dayDestinations = [];
   final List<String> _daySearchQueries = [];
-
-  bool _isOptimizing = false;
 
   static DateTime _calendarDate(DateTime value) =>
       DateTime(value.year, value.month, value.day);
@@ -434,6 +434,8 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
           destinations: _records,
           establishmentDirectoryRepository:
               widget.establishmentDirectoryRepository,
+          qualifiedMogaWorkflow: widget.qualifiedMogaWorkflow,
+          localDraftStore: widget.localDraftStore,
         ),
       ),
     );
@@ -457,6 +459,7 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
           initialDraft: initialDraft,
           establishmentDirectoryRepository:
               widget.establishmentDirectoryRepository,
+          qualifiedMogaWorkflow: widget.qualifiedMogaWorkflow,
         ),
       ),
     );
@@ -753,38 +756,26 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
   }
 
   Future<void> _optimizeManualDraft(ItineraryDraft draft) async {
-    setState(() => _isOptimizing = true);
-    try {
-      final ready = draft.transitionTo(DraftStage.readyForOptimization);
-      final optimizing = ready.transitionTo(DraftStage.optimizing);
-      final result = const ManualSelectionMogaAdapter().optimize(ready);
-      final completed = optimizing
-          .transitionTo(DraftStage.optimizationResults, result: result)
-          .transitionTo(DraftStage.itineraryReview);
-      final mapped = const ManualSelectionResultMapper().map(result, _records);
-      setState(() => _manualDraft = completed);
-      AppState.setActiveRouteSegments(mapped.routeSegments);
-      if (!mounted) return;
-      setState(() => _isOptimizing = false);
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => PlanResultsPage(
-            destinations: _samalDestinations,
-            dayResult: mapped.dayResult,
-            itineraryResult: mapped.itineraryResult,
-            tripStartDate: _selectedDate,
-            draft: completed,
-          ),
+    final reviewed = await Navigator.of(context).push<ItineraryDraft>(
+      MaterialPageRoute(
+        builder: (_) => SystemGeneratedDraftReviewPage(
+          draft: draft,
+          qualifiedWorkflow: widget.qualifiedMogaWorkflow,
+          localDraftStore: widget.localDraftStore,
+          destinationsForReservations: _records,
+          establishmentDirectoryRepository:
+              widget.establishmentDirectoryRepository,
+          onReservationsChanged: (items) {
+            if (!mounted) return;
+            setState(() {
+              _manualDraft = _manualDraft?.withPreBookedReservations(items);
+            });
+          },
         ),
-      );
-    } on DraftValidationException catch (error) {
-      if (mounted) setState(() => _isOptimizing = false);
-      _showPlanningMessage(error.errors.join('\n'));
-    } on Object catch (error) {
-      if (mounted) setState(() => _isOptimizing = false);
-      _showPlanningMessage(
-        'MO-GA could not optimize this draft: $error. Your manual selections are still available to review.',
-      );
+      ),
+    );
+    if (mounted && reviewed != null) {
+      setState(() => _manualDraft = reviewed);
     }
   }
 
@@ -882,6 +873,7 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
       backgroundColor: Colors.transparent,
       builder: (ctx) => _DestinationDetailSheet(
         destination: dest,
+        destinationId: record?.id,
         rating: rating,
         blurb: blurb,
         gradient: _catGradient(dest.category),
@@ -2409,13 +2401,11 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
         : _dayDestinations.any((s) => s.isNotEmpty);
 
     return _Tappable(
-      onTap: hasSelection && !_isOptimizing ? _optimize : null,
+      onTap: hasSelection ? _optimize : null,
       child: AnimatedBuilder(
         animation: _pulseController,
         builder: (context, child) {
-          final pulse = hasSelection && !_isOptimizing
-              ? _pulseController.value
-              : 0.0;
+          final pulse = hasSelection ? _pulseController.value : 0.0;
           return AnimatedContainer(
             duration: const Duration(milliseconds: 300),
             width: double.infinity,
@@ -2443,26 +2433,14 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            if (_isOptimizing)
-              const SizedBox(
-                width: 19,
-                height: 19,
-                child: CircularProgressIndicator(
-                  color: Colors.white,
-                  strokeWidth: 2.5,
-                ),
-              )
-            else
-              Icon(
-                Icons.auto_fix_high_rounded,
-                color: hasSelection ? Colors.white : _P.inkSoft,
-                size: 20,
-              ),
+            Icon(
+              Icons.auto_fix_high_rounded,
+              color: hasSelection ? Colors.white : _P.inkSoft,
+              size: 20,
+            ),
             const SizedBox(width: 10),
             Text(
-              _isOptimizing
-                  ? 'Running MO-GA optimization…'
-                  : 'Review manual draft',
+              'Review manual draft',
               style: TextStyle(
                 color: hasSelection ? Colors.white : _P.inkSoft,
                 fontSize: 16,
@@ -2693,6 +2671,7 @@ class _DestinationPictureCard extends StatelessWidget {
 
 class _DestinationDetailSheet extends StatefulWidget {
   final Destination destination;
+  final String? destinationId;
   final double? rating;
   final String blurb;
   final List<Color> gradient;
@@ -2702,6 +2681,7 @@ class _DestinationDetailSheet extends StatefulWidget {
 
   const _DestinationDetailSheet({
     required this.destination,
+    this.destinationId,
     required this.rating,
     required this.blurb,
     required this.gradient,
@@ -2940,7 +2920,7 @@ class _DestinationDetailSheetState extends State<_DestinationDetailSheet> {
               const SizedBox(height: 16),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 22),
-                child: _buildReviewsSection(dest.name),
+                child: _buildReviewsSection(dest.name, widget.destinationId),
               ),
               const SizedBox(height: 30),
 
@@ -3398,167 +3378,11 @@ class _DestinationDetailSheetState extends State<_DestinationDetailSheet> {
   }
 
   // ── Reviews List (Individual review cards with helpful buttons) ──
-  Widget _buildReviewsSection(String placeName) {
-    final reviews = globalReviews[placeName] ?? [];
-    if (reviews.isEmpty) return const SizedBox.shrink();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ListView.separated(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: reviews.length,
-          separatorBuilder: (_, _) => Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Divider(color: Colors.grey.shade200, height: 1),
-          ),
-          itemBuilder: (context, index) {
-            final r = reviews[index];
-            final diff = DateTime.now().difference(r.date);
-            String dateStr;
-            if (diff.inDays == 0) {
-              dateStr = 'Today';
-            } else if (diff.inDays == 1) {
-              dateStr = 'Yesterday';
-            } else if (diff.inDays < 30) {
-              dateStr = '${diff.inDays} days ago';
-            } else if (diff.inDays < 365) {
-              final months = (diff.inDays / 30).floor();
-              dateStr = '$months month${months > 1 ? 's' : ''} ago';
-            } else {
-              dateStr = '${r.date.day}/${r.date.month}/${r.date.year}';
-            }
-
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 16,
-                      backgroundColor: _P.blue.withValues(alpha: 0.15),
-                      child: Text(
-                        r.authorName[0].toUpperCase(),
-                        style: const TextStyle(
-                          color: _P.blue,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Text(
-                      r.authorName,
-                      style: const TextStyle(
-                        color: _P.deepNavy,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    ...List.generate(5, (i) {
-                      return Icon(
-                        i < r.rating.round()
-                            ? Icons.star_rounded
-                            : Icons.star_border_rounded,
-                        color: _P.blue,
-                        size: 14,
-                      );
-                    }),
-                    const SizedBox(width: 8),
-                    Text(
-                      dateStr,
-                      style: TextStyle(
-                        color: Colors.grey.shade500,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  r.comment,
-                  style: const TextStyle(
-                    color: _P.inkSoft,
-                    fontSize: 13.5,
-                    height: 1.45,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Text(
-                      'Was this review helpful?',
-                      style: TextStyle(
-                        color: Colors.grey.shade500,
-                        fontSize: 12,
-                      ),
-                    ),
-                    const Spacer(),
-                    _helpfulButton(
-                      label: 'Yes',
-                      count: r.helpfulYes,
-                      icon: Icons.thumb_up_alt_outlined,
-                      onTap: () {
-                        setState(() => r.helpfulYes++);
-                      },
-                    ),
-                    const SizedBox(width: 8),
-                    _helpfulButton(
-                      label: 'No',
-                      count: r.helpfulNo,
-                      icon: Icons.thumb_down_alt_outlined,
-                      onTap: () {
-                        setState(() => r.helpfulNo++);
-                      },
-                    ),
-                  ],
-                ),
-              ],
-            );
-          },
-        ),
-      ],
-    );
-  }
-
-  Widget _helpfulButton({
-    required String label,
-    required int count,
-    required IconData icon,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          border: Border.all(color: Colors.grey.shade300),
-          borderRadius: BorderRadius.circular(50),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 14, color: Colors.grey.shade600),
-            const SizedBox(width: 4),
-            Text(
-              '$count',
-              style: TextStyle(
-                color: Colors.grey.shade600,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _buildReviewsSection(String placeName, String? destinationId) =>
+      DestinationReviewSection(
+        destinationName: placeName,
+        destinationId: destinationId,
+      );
 
   void _showWriteReviewSheet(String placeName, {int initialRating = 5}) {
     int selectedRating = initialRating;

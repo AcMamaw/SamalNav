@@ -97,6 +97,8 @@ class CarsInterestActivityScorer {
             numerator != 0) ||
         assessment.mappingSourceReference?.trim().isNotEmpty != true ||
         assessment.mappingVersion?.trim().isNotEmpty != true ||
+        assessment.mappingApprovalStatus != 'approved' ||
+        assessment.mappingApprovalReference?.trim().isNotEmpty != true ||
         assessment.mappingWasAuthoritative != true ||
         assessment.mappingEffectiveAt == null ||
         assessment.mappingEffectiveAt!.isAfter(assessment.assessedAt!) ||

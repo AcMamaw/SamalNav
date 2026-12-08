@@ -4,9 +4,9 @@
 
 **Purpose:** Identify mathematical and algorithmic choices that must be settled before implementation and manuscript correction.
 
-**Status:** Decision proposals only. Recommendations below are not approved formulas or implementation authorization.
+**Status:** The historical recommendations below remain useful for academic review; they are superseded as project-owner-approved target design only where `docs/TASK_102_MOGA_APPROVED_MATHEMATICAL_AND_TECHNICAL_DECISIONS.md` explicitly records that status. Adviser/researcher approval remains pending. The new decision record does not claim academic validity or authorize unlisted implementation.
 
-**Evidence basis:** Task 40 mathematical audit and correction matrix; Task 38B manuscript extraction; current Dart source inspection; prior owner decisions recorded in Task 31A/33A. No tests, builds, database operations, or manuscript/source changes were made.
+**Original evidence basis:** Task 40 mathematical audit and correction matrix; Task 38B manuscript extraction; Dart source inspection at the time; prior owner decisions recorded in Task 31A/33A. The original Task 42 work ran no tests or builds and made no database, manuscript, or source-code changes. Task 102B's later implementation and validation are recorded in `docs/TASK_102B_MOGA_QUALIFIED_ROUTING_AND_OPTIMIZATION_INPUT_REPORT.md`.
 
 ## 1. Executive summary
 
@@ -90,6 +90,10 @@ These operational rules may be implemented only under separate coding authorizat
 | RES-02 — Pre-Booked timing and reported extensions | Task 09B-D AP-04–10 establishes incomplete start-only entries, supplied/derived duration provenance, interval and accommodation rules, and preservation/reassessment of reported extensions. Exact mathematical scheduling remains open. | No production MO-GA Pre-Booked interval or extension reassessment path was found. | Preserve the approved input/record rules; define how intervals, conflicts, affected-day reassessment, and revised proposals are calculated. Proposed changes remain subject to tourist approval. | Requires explicit treatment of missing duration, accommodation date/time completeness, extension history, and downstream itinerary impacts. Do not invent buffers or treat unknown route time as zero. |
 | RES-03 — Completed and flexible entries | Preservation of completed stops is **approved**; flexible uncompleted stops may be considered for proposed rearrangement, with tourist review before applying changes. | Current MO-GA has no completion or commitment-class input. | Define how fixed/completed entries are held while flexible entries are optimized. The preservation policy is not an adviser question. | Completion state, route position, edit confirmation, and reassessment behavior remain technical details. |
 | RES-04 — Pre-Booked feasibility across days | Task 09B-D specifies Asia/Manila scheduling semantics and accommodation stay rules; D31A requires Feasible/Infeasible/Indeterminate and unknown travel time remains unknown. No complete cross-day equation is established. | Adapter compares modeled per-day duration with available hours but has no fixed appointment windows, accommodation continuity, or Pre-Booked transit constraints. | Define interval conflict and multi-day aggregation calculations consistent with the approved policies. Do not reopen the three feasibility labels or preservation rules. | Day boundary, overnight location, cross-day legs, and propagation of unknown route evidence remain unresolved; source evidence/freshness must be specified for travel feasibility. |
+
+### Owner-approved target-model reconciliation — Task 102
+
+The historical MOGA-01–08 and ROUTE-01 entries above record the prior manuscript/current-source conflict and recommendations; they are not erased. The project owner has since approved a target direction, subject to academic review. See [`TASK_102_MOGA_APPROVED_MATHEMATICAL_AND_TECHNICAL_DECISIONS.md`](TASK_102_MOGA_APPROVED_MATHEMATICAL_AND_TECHNICAL_DECISIONS.md) for the decision-by-decision record of MOGA-01–08, ROUTE-01, RES-01–03, RES-SCOPE, and OUTPUT-01. This explicitly supersedes the old recommendation/options only for the target design. It does not change the original printed Equations (3)/(4), claim adviser approval, or mark later-phase implementation complete. Task 102B implements only the qualified routing/input foundation; objective, feasibility, schedule, and output work remains phased.
 
 ### Dynamic self-healing
 

@@ -86,6 +86,87 @@ void main() {
     );
 
     test(
+      'reported extension preserves history and invalidates prior result',
+      () {
+        final now = DateTime.utc(2026, 1, 2);
+        final reservation = PreBookedReservation(
+          id: 'external-extension',
+          type: PreBookedReservationType.activity,
+          nameSnapshot: 'Tour',
+          createdAt: now,
+          updatedAt: now,
+          appointmentTime: ReservationAppointmentTime(
+            startsAt: DateTime.utc(2026, 1, 3, 2),
+            suppliedAs: AppointmentTimeInputKind.endTime,
+            suppliedEndsAt: DateTime.utc(2026, 1, 3, 3),
+          ),
+        );
+        final reviewDraft =
+            ItineraryDraft.newManual(
+                  trip: TripConfiguration(
+                    durationDays: 1,
+                    availableHoursPerDay: 8,
+                  ),
+                  now: now,
+                )
+                .transitionTo(DraftStage.selecting, now: now)
+                .transitionTo(DraftStage.draftReview, now: now)
+                .addPreBookedReservation(reservation, now: now);
+        final resultDraft = reviewDraft
+            .transitionTo(DraftStage.readyForOptimization, now: now)
+            .transitionTo(DraftStage.optimizing, now: now)
+            .transitionTo(
+              DraftStage.optimizationResults,
+              result: const _SyntheticDraftResult(),
+              now: now,
+            );
+        final reportedAt = now.add(const Duration(hours: 1));
+        final reported = resultDraft.recordPreBookedExtension(
+          reservationId: reservation.id,
+          kind: ReservationExtensionKind.planned,
+          reportedTiming: ReservationTimingSnapshot(
+            appointmentTime: ReservationAppointmentTime(
+              startsAt: DateTime.utc(2026, 1, 3, 2),
+              suppliedAs: AppointmentTimeInputKind.endTime,
+              suppliedEndsAt: DateTime.utc(2026, 1, 3, 3, 30),
+            ),
+          ),
+          reportedAt: reportedAt,
+          revisionId: 'revision-extension-1',
+        );
+
+        expect(reported.stage, DraftStage.draftReview);
+        expect(reported.optimizationResult, isNull);
+        expect(reported.stops, resultDraft.stops);
+        expect(
+          reported.preBookedReservations.single.extensionHistory,
+          hasLength(1),
+        );
+        expect(
+          reported
+              .preBookedReservations
+              .single
+              .extensionHistory
+              .single
+              .originalTiming
+              .appointmentTime!
+              .suppliedEndsAt,
+          DateTime.utc(2026, 1, 3, 3),
+        );
+        expect(
+          reported
+              .preBookedReservations
+              .single
+              .effectiveReportedTiming
+              .appointmentTime!
+              .suppliedEndsAt,
+          DateTime.utc(2026, 1, 3, 3, 30),
+        );
+        expect(reported.preBookedReservations.single.updatedAt, reportedAt);
+      },
+    );
+
+    test(
       'retains manual provenance, stable destination identity, and optional data',
       () {
         final stop = _stop(_idA, order: 0);
@@ -236,6 +317,10 @@ void main() {
       );
     });
   });
+}
+
+class _SyntheticDraftResult implements DraftOptimizationResult {
+  const _SyntheticDraftResult();
 }
 
 ItineraryDraft _draft(

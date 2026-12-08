@@ -7,6 +7,9 @@ class ReviewRecord {
   final String? reviewText;
   final DateTime createdAt;
   final String? touristName;
+  final int helpfulYes;
+  final int helpfulNo;
+  final bool? currentUserVote;
 
   const ReviewRecord({
     required this.id,
@@ -17,6 +20,9 @@ class ReviewRecord {
     this.reviewText,
     required this.createdAt,
     this.touristName,
+    this.helpfulYes = 0,
+    this.helpfulNo = 0,
+    this.currentUserVote,
   });
 
   factory ReviewRecord.fromJson(Map<String, dynamic> json) {
@@ -31,6 +37,29 @@ class ReviewRecord {
       reviewText: json['review_text'] as String?,
       createdAt: DateTime.parse(json['created_at'] as String),
       touristName: profile?['display_name'] as String?,
+      helpfulYes: (json['helpful_yes'] as num?)?.toInt() ?? 0,
+      helpfulNo: (json['helpful_no'] as num?)?.toInt() ?? 0,
     );
   }
+
+  ReviewRecord copyWith({
+    int? helpfulYes,
+    int? helpfulNo,
+    bool? currentUserVote,
+    bool clearCurrentUserVote = false,
+  }) => ReviewRecord(
+    id: id,
+    touristId: touristId,
+    destinationId: destinationId,
+    establishmentId: establishmentId,
+    stars: stars,
+    reviewText: reviewText,
+    createdAt: createdAt,
+    touristName: touristName,
+    helpfulYes: helpfulYes ?? this.helpfulYes,
+    helpfulNo: helpfulNo ?? this.helpfulNo,
+    currentUserVote: clearCurrentUserVote
+        ? null
+        : currentUserVote ?? this.currentUserVote,
+  );
 }

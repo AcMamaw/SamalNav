@@ -5,6 +5,9 @@ import 'cars_budget_assessment.dart';
 import 'cars_available_time_evidence.dart';
 import 'cars_interest_activity_matcher.dart';
 import 'cars_travel_assessment.dart';
+import 'cars_provisional_weather_suitability_scorer.dart';
+import 'cars_provisional_travel_distance_scorer.dart';
+import 'cars_rating_budget_time_recommendation_adapter.dart';
 
 enum CarsAssessmentInputStatus {
   available,
@@ -25,8 +28,8 @@ enum CarsScorePreparationStatus {
 }
 
 /// Raw, typed evidence for one criterion, plus an optional score produced by
-/// an injected approved policy. The preparation layer itself defines no
-/// normalization formula, threshold, weight, or default score.
+/// an injected owner-approved operational policy. The preparation layer
+/// itself defines no score, threshold, weight, or default.
 class CarsPreparedCriterionInput {
   final CarsCriterion criterion;
   final CarsAssessmentInputStatus inputStatus;
@@ -53,8 +56,12 @@ class CarsAssessmentPreparationInput {
   final bool preferencesConfirmed;
   final WeatherForecastResult? weather;
   final CarsBudgetAssessment? budget;
+  final CarsBudgetVisitEvidenceInput? budgetVisitEvidence;
   final CarsTravelAssessment? travel;
   final CarsAvailableTimeEvidence? availableTimeEvidence;
+  final CarsWeatherCandidateEvidence? weatherSuitabilityEvidence;
+  final CarsDistanceThreshold? distanceThreshold;
+  final CarsTravelDistanceCandidateEvidence? distanceEvidence;
   final DateTime assessedAt;
 
   const CarsAssessmentPreparationInput({
@@ -63,15 +70,18 @@ class CarsAssessmentPreparationInput {
     required this.preferencesConfirmed,
     required this.weather,
     required this.budget,
+    this.budgetVisitEvidence,
     required this.travel,
     this.availableTimeEvidence,
+    this.weatherSuitabilityEvidence,
+    this.distanceThreshold,
+    this.distanceEvidence,
     required this.assessedAt,
   });
 }
 
-/// Implementations must identify the separately approved scoring rule used
-/// for a criterion. No implementation is provided by SAMAL NAV because no
-/// normalization rules for these raw assessments have been approved here.
+/// Implementations identify the separately approved operational rule used
+/// for a criterion. Adviser/researcher validation remains a distinct status.
 abstract interface class CarsApprovedCriterionScoringPolicy {
   String? approvedRuleReferenceFor(CarsCriterion criterion);
 
@@ -81,14 +91,27 @@ abstract interface class CarsApprovedCriterionScoringPolicy {
   });
 }
 
+/// Context-aware extension used when evidence qualification depends on the
+/// exact assessment timestamp. Existing simple injected policies remain
+/// source-compatible and continue to use [CarsApprovedCriterionScoringPolicy].
+abstract interface class CarsContextualCriterionScoringPolicy
+    implements CarsApprovedCriterionScoringPolicy {
+  double? scorePrepared({
+    required CarsPreparedCriterionInput prepared,
+    required DateTime assessedAt,
+  });
+}
+
 class CarsPreparedAssessmentInputs {
   final String destinationId;
   final String destinationName;
+  final DateTime? assessedAt;
   final Map<CarsCriterion, CarsPreparedCriterionInput> criteria;
 
   CarsPreparedAssessmentInputs({
     required this.destinationId,
     required this.destinationName,
+    this.assessedAt,
     required Map<CarsCriterion, CarsPreparedCriterionInput> criteria,
   }) : criteria = Map.unmodifiable(criteria);
 
@@ -122,6 +145,7 @@ class CarsAssessmentInputPreparer {
     return CarsPreparedAssessmentInputs(
       destinationId: input.destination.id,
       destinationName: input.destination.name,
+      assessedAt: input.assessedAt,
       criteria: {
         for (final criterion in CarsCriterion.values)
           criterion: _prepareCriterion(criterion, evidence[criterion]!),
@@ -154,10 +178,22 @@ class CarsAssessmentInputPreparer {
     }
     switch (match.status) {
       case CarsInterestActivityMatchStatus.noPreferenceSelected:
+        if (input.preferencesConfirmed &&
+            match.preferencesConfirmed == true &&
+            match.preferenceIdentifiers.isEmpty &&
+            match.preferencesConfirmedAt != null &&
+            match.assessedAt != null &&
+            !match.preferencesConfirmedAt!.isAfter(match.assessedAt!)) {
+          return _EvidenceState(
+            status: CarsAssessmentInputStatus.notApplicable,
+            evidence: match,
+            explanation: 'Tourist explicitly confirmed no preferences.',
+          );
+        }
         return _EvidenceState(
-          status: CarsAssessmentInputStatus.notApplicable,
+          status: CarsAssessmentInputStatus.insufficientData,
           evidence: match,
-          explanation: 'No specific tourist preference was selected.',
+          explanation: 'No-preference state lacks explicit valid confirmation.',
         );
       case CarsInterestActivityMatchStatus.preferenceStateUnavailable:
       case CarsInterestActivityMatchStatus.preferenceConfirmationUnavailable:
@@ -169,6 +205,10 @@ class CarsAssessmentInputPreparer {
         );
       case CarsInterestActivityMatchStatus.mappingUnavailable:
       case CarsInterestActivityMatchStatus.mappingRevoked:
+      case CarsInterestActivityMatchStatus.mappingUnapproved:
+      case CarsInterestActivityMatchStatus.mappingRejected:
+      case CarsInterestActivityMatchStatus.canonicalCategoryCatalogUnavailable:
+      case CarsInterestActivityMatchStatus.destinationCategoryUnavailable:
         return _EvidenceState(
           status: CarsAssessmentInputStatus.unavailable,
           evidence: match,
@@ -176,12 +216,16 @@ class CarsAssessmentInputPreparer {
               'No authoritative preference-to-activity mapping is available.',
         );
       case CarsInterestActivityMatchStatus.mappingInvalid:
+      case CarsInterestActivityMatchStatus.preferenceIdentityInvalid:
+      case CarsInterestActivityMatchStatus.destinationIdentityInvalid:
         return _EvidenceState(
           status: CarsAssessmentInputStatus.invalid,
           evidence: match,
           explanation: 'Preference-to-activity mapping provenance is invalid.',
         );
       case CarsInterestActivityMatchStatus.unsupportedPreferenceIdentifiers:
+      case CarsInterestActivityMatchStatus.preferenceCategoryUnknown:
+      case CarsInterestActivityMatchStatus.destinationCategoryUnknown:
         return _EvidenceState(
           status: CarsAssessmentInputStatus.unsupported,
           evidence: match,
@@ -195,6 +239,7 @@ class CarsAssessmentInputPreparer {
               'One or more activity category codes lack crosswalk coverage.',
         );
       case CarsInterestActivityMatchStatus.activityCategoriesUnavailable:
+      case CarsInterestActivityMatchStatus.activityRetrievalFailed:
         return _EvidenceState(
           status: CarsAssessmentInputStatus.unavailable,
           evidence: match,
@@ -326,14 +371,28 @@ class CarsAssessmentInputPreparer {
   }
 
   _EvidenceState _weatherEvidence(CarsAssessmentPreparationInput input) {
+    final preparedEvidence = input.weatherSuitabilityEvidence;
     final weather = input.weather;
-    if (weather == null) {
+    if (preparedEvidence != null &&
+        (!input.destination.hasUsableCoordinates ||
+            preparedEvidence.destinationLocation.latitude !=
+                input.destination.lat ||
+            preparedEvidence.destinationLocation.longitude !=
+                input.destination.lng)) {
+      return _EvidenceState(
+        status: CarsAssessmentInputStatus.invalid,
+        evidence: preparedEvidence,
+        explanation: 'Weather evidence belongs to another destination.',
+      );
+    }
+    if (preparedEvidence == null && weather == null) {
       return const _EvidenceState(
         status: CarsAssessmentInputStatus.unavailable,
         explanation: 'Weather forecast evidence is unavailable.',
       );
     }
-    final status = switch (weather.coverage) {
+    final forecast = preparedEvidence?.assessment.forecast ?? weather!;
+    final status = switch (forecast.coverage) {
       WeatherForecastCoverage.available => CarsAssessmentInputStatus.available,
       WeatherForecastCoverage.partial =>
         CarsAssessmentInputStatus.insufficientData,
@@ -343,12 +402,33 @@ class CarsAssessmentInputPreparer {
     };
     return _EvidenceState(
       status: status,
-      evidence: weather,
-      explanation: 'Weather forecast coverage: ${weather.coverage.name}.',
+      evidence: preparedEvidence ?? forecast,
+      explanation: 'Weather forecast coverage: ${forecast.coverage.name}.',
     );
   }
 
   _EvidenceState _budgetEvidence(CarsAssessmentPreparationInput input) {
+    final visitEvidence = input.budgetVisitEvidence;
+    if (visitEvidence != null) {
+      if (visitEvidence.destinationIdentifier != input.destination.id) {
+        return _EvidenceState(
+          status: CarsAssessmentInputStatus.invalid,
+          evidence: visitEvidence,
+          explanation: 'Budget evidence belongs to another destination.',
+        );
+      }
+      return _EvidenceState(
+        status:
+            visitEvidence.perPersonBudget == null ||
+                visitEvidence.costs.isEmpty &&
+                    !visitEvidence.verifiedFreeEvidence
+            ? CarsAssessmentInputStatus.insufficientData
+            : CarsAssessmentInputStatus.available,
+        evidence: visitEvidence,
+        explanation:
+            'Candidate-specific visit budget and cost evidence supplied.',
+      );
+    }
     final budget = input.budget;
     if (budget == null) {
       return const _EvidenceState(
@@ -380,13 +460,32 @@ class CarsAssessmentInputPreparer {
             'Provider-backed travel-distance assessment is unavailable.',
       );
     }
+    final candidateEvidence = input.distanceEvidence;
+    if (candidateEvidence != null &&
+        (candidateEvidence.destinationIdentifier != input.destination.id ||
+            candidateEvidence.routeLeg.toDestinationId !=
+                input.destination.id)) {
+      return _EvidenceState(
+        status: CarsAssessmentInputStatus.invalid,
+        evidence: candidateEvidence,
+        explanation:
+            'Candidate-specific route-distance evidence has mismatched destination identity.',
+      );
+    }
     final legs = travel.days.expand((day) => day.legs).toList();
-    return _travelState(
+    final state = _travelState(
       travel,
       legs,
       hasValues: travel.days.every((day) => day.totalRouteDistanceKm != null),
       explanation: 'Provider-backed route-distance evidence is incomplete.',
     );
+    return input.distanceEvidence == null
+        ? state
+        : _EvidenceState(
+            status: state.status,
+            evidence: input.distanceEvidence,
+            explanation: state.explanation,
+          );
   }
 
   _EvidenceState _availableTimeEvidence(CarsAssessmentPreparationInput input) {
@@ -476,7 +575,15 @@ class CarsCriterionScoringPolicyApplier {
     final output = <CarsCriterion, CarsPreparedCriterionInput>{};
     for (final criterion in CarsCriterion.values) {
       final input = prepared.criteria[criterion]!;
-      if (input.inputStatus != CarsAssessmentInputStatus.available) {
+      final confirmedNoPreference =
+          criterion == CarsCriterion.interestActivityMatch &&
+          input.inputStatus == CarsAssessmentInputStatus.notApplicable &&
+          input.evidence is CarsInterestActivityMatchAssessment &&
+          _isConfirmedNoPreference(
+            input.evidence! as CarsInterestActivityMatchAssessment,
+          );
+      if (input.inputStatus != CarsAssessmentInputStatus.available &&
+          !confirmedNoPreference) {
         output[criterion] = CarsPreparedCriterionInput(
           criterion: criterion,
           inputStatus: input.inputStatus,
@@ -501,10 +608,14 @@ class CarsCriterionScoringPolicyApplier {
         );
         continue;
       }
-      final score = policy.scoreFor(
-        criterion: criterion,
-        evidence: input.evidence!,
-      );
+      final score = policy is CarsContextualCriterionScoringPolicy
+          ? prepared.assessedAt == null
+                ? null
+                : policy.scorePrepared(
+                    prepared: input,
+                    assessedAt: prepared.assessedAt!,
+                  )
+          : policy.scoreFor(criterion: criterion, evidence: input.evidence!);
       if (score == null) {
         output[criterion] = CarsPreparedCriterionInput(
           criterion: criterion,
@@ -544,9 +655,18 @@ class CarsCriterionScoringPolicyApplier {
     return CarsPreparedAssessmentInputs(
       destinationId: prepared.destinationId,
       destinationName: prepared.destinationName,
+      assessedAt: prepared.assessedAt,
       criteria: output,
     );
   }
+
+  bool _isConfirmedNoPreference(CarsInterestActivityMatchAssessment evidence) =>
+      evidence.status == CarsInterestActivityMatchStatus.noPreferenceSelected &&
+      evidence.preferencesConfirmed == true &&
+      evidence.preferenceIdentifiers.isEmpty &&
+      evidence.preferencesConfirmedAt != null &&
+      evidence.assessedAt != null &&
+      !evidence.preferencesConfirmedAt!.isAfter(evidence.assessedAt!);
 }
 
 class _EvidenceState {
