@@ -16,6 +16,70 @@ class PlanningPreferencesPage extends StatefulWidget {
 }
 
 class _PlanningPreferencesPageState extends State<PlanningPreferencesPage> {
+  static final ThemeData _preferencesTheme = _buildPreferencesTheme();
+
+  static ThemeData _buildPreferencesTheme() {
+    final theme = ThemeData(
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: AppPalette.blue,
+        primary: AppPalette.blue,
+        surface: Colors.white,
+        onSurface: AppPalette.deepNavy,
+        onSurfaceVariant: AppPalette.inkSoft,
+      ),
+      scaffoldBackgroundColor: Colors.white,
+    );
+    final fieldBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(14),
+      borderSide: const BorderSide(color: Color(0xFFDCE6F5)),
+    );
+    final buttonShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(14),
+    );
+    return theme.copyWith(
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Colors.white,
+        foregroundColor: AppPalette.deepNavy,
+        surfaceTintColor: Colors.transparent,
+        titleTextStyle: TextStyle(
+          color: AppPalette.deepNavy,
+          fontSize: 21,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      textTheme: theme.textTheme.apply(
+        bodyColor: AppPalette.navy,
+        displayColor: AppPalette.deepNavy,
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: const Color(0xFFF5F8FD),
+        border: fieldBorder,
+        enabledBorder: fieldBorder,
+        focusedBorder: fieldBorder.copyWith(
+          borderSide: const BorderSide(color: AppPalette.blue, width: 1.5),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: AppPalette.blue,
+          foregroundColor: Colors.white,
+          minimumSize: const Size(0, 50),
+          shape: buttonShape,
+          textStyle: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: AppPalette.navy,
+          minimumSize: const Size(0, 46),
+          side: const BorderSide(color: Color(0xFFDCE6F5)),
+          shape: buttonShape,
+        ),
+      ),
+    );
+  }
+
   static const _travelModes = <String>[
     'walking',
     'bicycle',
@@ -152,31 +216,34 @@ class _PlanningPreferencesPageState extends State<PlanningPreferencesPage> {
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Review planning preferences'),
-        content: Text(
-          'Budget amount: ${candidate.budgetMin} to ${candidate.budgetMax}\n'
-          'Schedule: ${candidate.availableHoursPerDay} hours/day for '
-          '${candidate.tripDurationDays} day(s)\n'
-          'Travel mode: ${candidate.travelMode}\n'
-          'Group: ${candidate.numberOfTourists?.toString() ?? 'not set'} '
-          'total; ${_derivedAdults?.toString() ?? 'adults not derivable'} adults\n\n'
-          'Budget basis, category selection, and separate trip origin are not '
-          'available in the current schema/reference data. The database also '
-          'cannot persist a confirmation timestamp, so this profile will '
-          'remain unconfirmed after saving.',
+      builder: (dialogContext) => Theme(
+        data: _preferencesTheme,
+        child: AlertDialog(
+          title: const Text('Review planning preferences'),
+          content: Text(
+            'Budget amount: ${candidate.budgetMin} to ${candidate.budgetMax}\n'
+            'Schedule: ${candidate.availableHoursPerDay} hours/day for '
+            '${candidate.tripDurationDays} day(s)\n'
+            'Travel mode: ${candidate.travelMode}\n'
+            'Group: ${candidate.numberOfTourists?.toString() ?? 'not set'} '
+            'total; ${_derivedAdults?.toString() ?? 'adults not derivable'} adults\n\n'
+            'Budget basis, category selection, and separate trip origin are not '
+            'available in the current schema/reference data. The database also '
+            'cannot persist a confirmation timestamp, so this profile will '
+            'remain unconfirmed after saving.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Keep editing'),
+            ),
+            FilledButton(
+              key: const Key('confirm_save_preferences'),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Confirm and save'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Keep editing'),
-          ),
-          FilledButton(
-            key: const Key('confirm_save_preferences'),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Confirm and save'),
-          ),
-        ],
       ),
     );
     if (confirmed != true || !mounted) return;
@@ -256,29 +323,32 @@ class _PlanningPreferencesPageState extends State<PlanningPreferencesPage> {
     String? helperText,
     bool refreshOnChange = false,
   }) {
-    return TextFormField(
-      key: Key(keyName),
-      controller: controller,
-      keyboardType: TextInputType.numberWithOptions(decimal: !integer),
-      decoration: InputDecoration(labelText: label, helperText: helperText),
-      validator: requiredValue
-          ? (value) => _validateNumber(
-              value,
-              label: label,
-              integer: integer,
-              minimum: minimum,
-              maximum: maximum,
-            )
-          : (value) {
-              if ((value ?? '').trim().isEmpty) return null;
-              return _validateNumber(
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: TextFormField(
+        key: Key(keyName),
+        controller: controller,
+        keyboardType: TextInputType.numberWithOptions(decimal: !integer),
+        decoration: InputDecoration(labelText: label, helperText: helperText),
+        validator: requiredValue
+            ? (value) => _validateNumber(
                 value,
                 label: label,
-                integer: true,
+                integer: integer,
                 minimum: minimum,
-              );
-            },
-      onChanged: refreshOnChange ? (_) => setState(() {}) : null,
+                maximum: maximum,
+              )
+            : (value) {
+                if ((value ?? '').trim().isEmpty) return null;
+                return _validateNumber(
+                  value,
+                  label: label,
+                  integer: true,
+                  minimum: minimum,
+                );
+              },
+        onChanged: refreshOnChange ? (_) => setState(() {}) : null,
+      ),
     );
   }
 
@@ -302,6 +372,13 @@ class _PlanningPreferencesPageState extends State<PlanningPreferencesPage> {
 
   @override
   Widget build(BuildContext context) {
+    return Theme(
+      data: _preferencesTheme,
+      child: Builder(builder: _buildPreferences),
+    );
+  }
+
+  Widget _buildPreferences(BuildContext context) {
     if (_loading) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
@@ -334,7 +411,8 @@ class _PlanningPreferencesPageState extends State<PlanningPreferencesPage> {
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
             children: [
               Card(
-                color: Colors.amber.shade50,
+                color: AppPalette.iceBlue,
+                elevation: 0,
                 child: const ListTile(
                   key: Key('unconfirmed_profile_notice'),
                   leading: Icon(Icons.info_outline),

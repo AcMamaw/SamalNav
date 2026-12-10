@@ -176,8 +176,9 @@ class _OverviewTabState extends State<_OverviewTab> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading)
+    if (_loading) {
       return const Center(child: CircularProgressIndicator(color: _P.blue));
+    }
 
     final stats = _stats!;
     return RefreshIndicator(
@@ -372,8 +373,9 @@ class _BookingsTabState extends State<_BookingsTab> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading)
+    if (_loading) {
       return const Center(child: CircularProgressIndicator(color: _P.blue));
+    }
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -533,8 +535,9 @@ class _PaymentsTabState extends State<_PaymentsTab> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading)
+    if (_loading) {
       return const Center(child: CircularProgressIndicator(color: _P.blue));
+    }
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -687,8 +690,9 @@ class _ReviewsTabState extends State<_ReviewsTab> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading)
+    if (_loading) {
       return const Center(child: CircularProgressIndicator(color: _P.blue));
+    }
 
     return RefreshIndicator(
       onRefresh: _load,

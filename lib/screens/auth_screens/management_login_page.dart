@@ -4,12 +4,16 @@ import '../../config/routes.dart';
 import '../../models/app_role.dart';
 import '../../services/audit_service.dart';
 import '../../services/role_service.dart';
+import '../../theme/admin_portal_theme.dart';
+import '../../widgets/admin_portal_sign_in.dart';
 
 /// Separate sign-in screen for Establishment Owner, Administrator, and
 /// Super Admin accounts. Tourists cannot use this to reach their
 /// dashboard — they're redirected to the regular /login page instead.
 class ManagementLoginPage extends StatefulWidget {
-  const ManagementLoginPage({super.key});
+  const ManagementLoginPage({super.key, this.administratorPortal = false});
+
+  final bool administratorPortal;
 
   @override
   State<ManagementLoginPage> createState() => _ManagementLoginPageState();
@@ -46,24 +50,30 @@ class _ManagementLoginPageState extends State<ManagementLoginPage> {
   }
 
   Future<void> _handleLogin() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (_isLoading || !_formKey.currentState!.validate()) return;
     setState(() => _isLoading = true);
 
     try {
       await Supabase.instance.client.auth.signInWithPassword(
         email: _emailController.text.trim(),
-        password: _passwordController.text.trim(),
+        password: widget.administratorPortal
+            ? _passwordController.text
+            : _passwordController.text.trim(),
       );
 
       if (!mounted) return;
-      final role = await RoleService.fetchCurrentUserRole();
+      final role = widget.administratorPortal
+          ? await RoleService.fetchAdministratorPortalRole()
+          : await RoleService.fetchCurrentUserRole();
 
       // Tourists don't belong on this portal — send them back out.
-      if (role == AppRole.tourist) {
+      if (role == null || role == AppRole.tourist) {
         await Supabase.instance.client.auth.signOut();
         if (!mounted) return;
         _showSnack(
-          'This portal is for staff accounts only. Please use the regular sign-in.',
+          widget.administratorPortal
+              ? 'Your account does not have administrator portal access.'
+              : 'This portal is for staff accounts only. Please use the regular sign-in.',
           isError: true,
         );
         setState(() => _isLoading = false);
@@ -73,7 +83,11 @@ class _ManagementLoginPageState extends State<ManagementLoginPage> {
       await AuditService.log('LOGIN', '${role.label} signed in (management portal)');
 
       if (!mounted) return;
-      Navigator.of(context).pushReplacementNamed(RoleService.homeRouteFor(role));
+      Navigator.of(context).pushReplacementNamed(
+        widget.administratorPortal
+            ? AppRoutes.administrator
+            : RoleService.homeRouteFor(role),
+      );
     } on AuthException catch (error) {
       _showSnack(error.message, isError: true);
     } catch (error) {
@@ -85,6 +99,9 @@ class _ManagementLoginPageState extends State<ManagementLoginPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.administratorPortal) {
+      return AdminPortalSignIn(form: _buildForm());
+    }
     return Scaffold(
       backgroundColor: const Color(0xFF0D1B2A),
       body: SafeArea(
@@ -107,15 +124,16 @@ class _ManagementLoginPageState extends State<ManagementLoginPage> {
                     child: const Icon(Icons.admin_panel_settings_rounded, color: Colors.white, size: 44),
                   ),
                   const SizedBox(height: 20),
-                  const Text(
+                  Text(
                     'Management Portal',
-                    style: TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w800),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w800),
                   ),
                   const SizedBox(height: 6),
-                  const Text(
+                  Text(
                     'For Establishment Owner, Administrator & Super Admin accounts',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white60, fontSize: 13),
+                    style: const TextStyle(color: Colors.white60, fontSize: 13),
                   ),
                   const SizedBox(height: 32),
 
@@ -126,62 +144,7 @@ class _ManagementLoginPageState extends State<ManagementLoginPage> {
                       borderRadius: BorderRadius.circular(20),
                       border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
                     ),
-                    child: Form(
-                      key: _formKey,
-                      child: Column(
-                        children: [
-                          TextFormField(
-                            controller: _emailController,
-                            keyboardType: TextInputType.emailAddress,
-                            style: const TextStyle(color: Colors.white),
-                            decoration: _decoration('Work Email', Icons.email_outlined),
-                            validator: (v) => (v == null || v.trim().isEmpty)
-                                ? 'Please enter your email'
-                                : null,
-                          ),
-                          const SizedBox(height: 16),
-                          TextFormField(
-                            controller: _passwordController,
-                            obscureText: _obscurePassword,
-                            style: const TextStyle(color: Colors.white),
-                            decoration: _decoration('Password', Icons.lock_outline_rounded).copyWith(
-                              suffixIcon: IconButton(
-                                onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-                                icon: Icon(
-                                  _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                                  color: Colors.white54,
-                                ),
-                              ),
-                            ),
-                            validator: (v) {
-                              if (v == null || v.isEmpty) return 'Please enter your password';
-                              if (v.length < 6) return 'Minimum 6 characters';
-                              return null;
-                            },
-                          ),
-                          const SizedBox(height: 24),
-                          SizedBox(
-                            width: double.infinity,
-                            child: ElevatedButton(
-                              onPressed: _isLoading ? null : _handleLogin,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.white,
-                                foregroundColor: const Color(0xFF0D1B2A),
-                                padding: const EdgeInsets.symmetric(vertical: 16),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(50)),
-                              ),
-                              child: _isLoading
-                                  ? const SizedBox(
-                                      height: 20,
-                                      width: 20,
-                                      child: CircularProgressIndicator(strokeWidth: 2.5, color: Color(0xFF0D1B2A)),
-                                    )
-                                  : const Text('Sign In', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                    child: _buildForm(),
                   ),
 
                   const SizedBox(height: 28),
@@ -202,7 +165,74 @@ class _ManagementLoginPageState extends State<ManagementLoginPage> {
     );
   }
 
+  Widget _buildForm() {
+    final portal = widget.administratorPortal;
+    final foreground = portal ? AdminPortalTheme.ink : Colors.white;
+    final buttonBackground = portal ? AdminPortalTheme.blue : Colors.white;
+    final buttonForeground = portal ? Colors.white : const Color(0xFF0D1B2A);
+    return Form(
+      key: _formKey,
+      child: Column(
+        children: [
+          TextFormField(
+            controller: _emailController,
+            keyboardType: TextInputType.emailAddress,
+            style: TextStyle(color: foreground),
+            decoration: _decoration('Work Email', Icons.email_outlined),
+            validator: (v) => (v == null || v.trim().isEmpty)
+                ? 'Please enter your email'
+                : null,
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: _passwordController,
+            obscureText: _obscurePassword,
+            onFieldSubmitted: (_) => _handleLogin(),
+            style: TextStyle(color: foreground),
+            decoration: _decoration('Password', Icons.lock_outline_rounded).copyWith(
+              suffixIcon: IconButton(
+                onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                icon: Icon(
+                  _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                  color: foreground.withValues(alpha: 0.7),
+                ),
+              ),
+            ),
+            validator: (v) {
+              if (v == null || v.isEmpty) return 'Please enter your password';
+              if (v.length < 6) return 'Minimum 6 characters';
+              return null;
+            },
+          ),
+          const SizedBox(height: 24),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              onPressed: _isLoading ? null : _handleLogin,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: buttonBackground,
+                foregroundColor: buttonForeground,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(50)),
+              ),
+              child: _isLoading
+                  ? SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2.5, color: buttonForeground),
+                    )
+                  : const Text('Sign In', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   InputDecoration _decoration(String label, IconData icon) {
+    if (widget.administratorPortal) {
+      return InputDecoration(labelText: label, prefixIcon: Icon(icon));
+    }
     return InputDecoration(
       labelText: label,
       labelStyle: const TextStyle(color: Colors.white60),

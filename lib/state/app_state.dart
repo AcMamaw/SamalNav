@@ -1,8 +1,59 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:latlong2/latlong.dart';
+import '../models/tour_navigation.dart';
 
 /// Global state to share route data and navigation geometry between tabs.
 class AppState {
+  static TourNavigation? activeTour;
+  static Box<String>? _tourStorage;
+  static String? _tourOwner;
+
+  static Future<void> initializeTourStorage(String? userId) async {
+    _tourStorage = await Hive.openBox<String>('samal_nav_active_tours_v1');
+    restoreTourFor(userId);
+  }
+
+  static void restoreTourFor(String? userId) {
+    final owner = userId ?? 'guest';
+    if (_tourOwner == owner) return;
+    _tourOwner = owner;
+    _resetRoute();
+    final stored = _tourStorage?.get(owner);
+    if (stored != null) {
+      try {
+        activeTour = TourNavigation.fromJson(jsonDecode(stored) as Map<String, dynamic>);
+        hasActiveRoute = true;
+      } catch (_) {
+        debugPrint('Could not restore the saved active tour.');
+      }
+    }
+    routeUpdateNotifier.value++;
+  }
+
+  static void saveTourProgress() {
+    final box = _tourStorage;
+    final owner = _tourOwner;
+    if (box == null || owner == null) return;
+    final tour = activeTour;
+    final write = tour == null
+        ? box.delete(owner)
+        : box.put(owner, jsonEncode(tour.toJson()));
+    unawaited(write.catchError((Object error) {
+      debugPrint('Could not save active tour progress: $error');
+    }));
+  }
+
+  static void startTour(TourNavigation tour) {
+    _resetRoute();
+    activeTour = tour;
+    hasActiveRoute = true;
+    saveTourProgress();
+    routeUpdateNotifier.value++;
+  }
   /// Notifier triggered whenever active route data or stop status changes.
   static final ValueNotifier<int> routeUpdateNotifier = ValueNotifier<int>(0);
 
@@ -30,6 +81,10 @@ class AppState {
   /// Visited/reached status for each waypoint in activeRouteWaypoints.
   static List<bool> completedStops = [];
 
+  /// Water / boat crossing segments (e.g. Kaputian Port ↔ Talikud Island)
+  /// drawn as dashed "cutted lines" across open water.
+  static List<List<LatLng>> boatCrossingSegments = [];
+
   static bool hasActiveRoute = false;
   static bool isLiveTourActive = false;
 
@@ -40,13 +95,16 @@ class AppState {
     List<String>? waypointNames,
     double? distanceKm,
     double? durationMinutes,
+    List<List<LatLng>>? boatSegments,
   }) {
+    activeTour = null;
     activeRoutePolyline = polyline;
     activeRouteSegments = [polyline];
     activeRouteWaypoints = waypoints ?? (polyline.length >= 2 ? [polyline.first, polyline.last] : null);
     activeRouteWaypointNames = waypointNames;
     activeRouteDistanceKm = distanceKm;
     activeRouteDurationMinutes = durationMinutes;
+    boatCrossingSegments = boatSegments ?? [];
     hasActiveRoute = true;
     isLiveTourActive = true;
     currentStopIndex = 1;
@@ -83,16 +141,23 @@ class AppState {
 
   /// Clears the active route.
   static void clear() {
+    _resetRoute();
+    saveTourProgress();
+    routeUpdateNotifier.value++;
+  }
+
+  static void _resetRoute() {
+    activeTour = null;
     activeRoutePolyline = null;
     activeRouteSegments = [];
     activeRouteWaypoints = null;
     activeRouteWaypointNames = null;
     activeRouteDistanceKm = null;
     activeRouteDurationMinutes = null;
+    boatCrossingSegments = [];
     hasActiveRoute = false;
     isLiveTourActive = false;
     currentStopIndex = 1;
     completedStops = [];
-    routeUpdateNotifier.value++;
   }
 }

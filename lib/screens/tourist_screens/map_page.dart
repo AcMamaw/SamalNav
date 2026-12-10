@@ -6,8 +6,11 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
 import '../../theme/palette.dart';
+import '../../widgets/destination_photo.dart';
 import '../../state/app_state.dart';
 import '../../models/destination_record.dart';
+import '../../models/samal_destination_pins.dart';
+import '../../models/tour_navigation.dart';
 import '../../services/destination_service.dart';
 import '../../services/routing_service.dart';
 
@@ -107,7 +110,9 @@ const _categories = <Map<String, dynamic>>[
 // ═══════════════════════════════════════════════════════════════════
 
 class MapPage extends StatefulWidget {
-  const MapPage({super.key});
+  const MapPage({super.key, this.active = true});
+
+  final bool active;
 
   /// Broadcast whether the map is being actively touched/interacted with.
   /// [MainNavigation] listens to this to hide/show the navigation bar.
@@ -128,7 +133,18 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
   bool _isLoadingPlaces = true;
 
   LatLng? _currentLocation;
+  double? _locationAccuracy;
+  DateTime? _lastLocationFix;
+  Timer? _tourClock;
+  TourNavigation? _renderedTour;
+  int _tourRequest = 0;
+  bool _tourRoadLoading = false;
+  bool _tourRoadUnavailable = false;
+  bool _previewingDay = false;
+  List<List<LatLng>> _tourRoadSegments = [];
+  bool _requestingLocation = false;
   List<LatLng> _routePolyline = [];
+  List<List<LatLng>> _boatSegments = [];
   List<LatLng> _routeWaypoints = [];
   List<String> _routeWaypointNames = [];
   double? _routeDistanceKm;
@@ -153,8 +169,12 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
   void initState() {
     super.initState();
     _loadPlaces();
-    _initLocation();
-    _checkActiveRoute();
+    if (widget.active) {
+      _initLocation();
+      _tourClock = Timer.periodic(const Duration(seconds: 1), (_) {
+        _updateActiveTour();
+      });
+    }
 
     _markerDropController = AnimationController(
       vsync: this,
@@ -176,6 +196,9 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
 
     MapPage.isInteracting.addListener(_onInteractionChanged);
     AppState.routeUpdateNotifier.addListener(_onAppStateChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _onAppStateChanged();
+    });
   }
 
   void _onInteractionChanged() {
@@ -183,7 +206,18 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
   }
 
   void _onAppStateChanged() {
-    if (mounted) {
+    if (!mounted || !widget.active) return;
+    if (AppState.activeTour != null) {
+      _updateActiveTour(recalculate: true);
+    } else {
+      _tourRequest++;
+      if (_renderedTour != null) {
+        setState(() {
+          _renderedTour = null;
+          _tourRoadSegments = [];
+          _boatSegments = [];
+        });
+      }
       _checkActiveRoute();
     }
   }
@@ -205,6 +239,18 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
   }
 
   Future<void> _initLocation() async {
+    if (_requestingLocation || _locationSubscription != null) return;
+    _requestingLocation = true;
+    try {
+      await _requestLocationUpdates();
+    } catch (error) {
+      debugPrint('Could not start location updates: $error');
+    } finally {
+      _requestingLocation = false;
+    }
+  }
+
+  Future<void> _requestLocationUpdates() async {
     bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) return;
 
@@ -218,16 +264,15 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
     try {
       Position position = await Geolocator.getCurrentPosition(
         desiredAccuracy: LocationAccuracy.high,
+        timeLimit: const Duration(seconds: 12),
       );
       if (mounted) {
-        setState(() {
-          _currentLocation = LatLng(position.latitude, position.longitude);
-        });
-        _checkTourArrival(position);
+        _applyPosition(position);
       }
     } catch (_) {}
 
     // Continuously listen to location updates for live tracking
+    if (!mounted) return;
     _locationSubscription = Geolocator.getPositionStream(
       locationSettings: const LocationSettings(
         accuracy: LocationAccuracy.high,
@@ -235,16 +280,181 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
       ),
     ).listen((Position position) {
       if (mounted) {
-        setState(() {
-          _currentLocation = LatLng(position.latitude, position.longitude);
-        });
+        _applyPosition(position);
         if (_isFollowingUser) {
           _mapController.move(_currentLocation!, _mapController.camera.zoom);
         }
-        _checkTourArrival(position);
       }
+    }, onError: (Object _) {});
+  }
+
+  void _updateActiveTour({bool recalculate = false}) {
+    final tour = AppState.activeTour;
+    if (!mounted || !widget.active || tour == null) return;
+    final oldStage = tour.stage;
+    final oldDay = tour.day.number;
+    final now = DateTime.now();
+    final fresh = _lastLocationFix != null &&
+        now.difference(_lastLocationFix!).abs() < const Duration(minutes: 2);
+    final changed = tour.update(
+      now: now,
+      position: fresh ? _currentLocation : null,
+      accuracy: _locationAccuracy,
+    );
+    if (changed) AppState.saveTourProgress();
+    if (tour.stage == TourStage.waitingForGps &&
+        (changed || !identical(_renderedTour, tour))) {
+      _refreshTourLocation();
+    }
+    final needsGeometry = recalculate || !identical(_renderedTour, tour) ||
+        tour.stage != oldStage || tour.day.number != oldDay;
+    if (needsGeometry) {
+      _renderTour(tour);
+    } else if (changed) {
+      setState(() {});
+    }
+  }
+
+  Future<void> _renderTour(TourNavigation tour) async {
+    final request = ++_tourRequest;
+    final stage = tour.stage;
+    final day = tour.day;
+    final origin = stage == TourStage.toWharf
+        ? _currentLocation ?? tour.stageOrigin
+        : tour.stageOrigin;
+    final needsRoad = stage == TourStage.toWharf ||
+        stage == TourStage.destinations;
+
+    setState(() {
+      _renderedTour = tour;
+      _tourRoadSegments = [];
+      _routePolyline = [];
+      _boatSegments = stage == TourStage.ferry
+          ? [[tour.crossing!.davaoWharf, tour.crossing!.samalPier]]
+          : [];
+      _tourRoadLoading = needsRoad;
+      _tourRoadUnavailable = false;
+      _previewingDay = false;
+    });
+
+    bool stillCurrent() => mounted &&
+        request == _tourRequest && identical(tour, AppState.activeTour);
+    if (!needsRoad || origin == null) {
+      if (_boatSegments.isNotEmpty) {
+        _fitTourAfterFrame(_boatSegments.first, stillCurrent);
+      } else if (stage == TourStage.waitingForGps) {
+        _fitTourAfterFrame(day.stops.map((stop) => stop.point).toList(), stillCurrent);
+      }
+      return;
+    }
+
+    RouteResultData? route;
+    if (stage == TourStage.toWharf) {
+      if (tour.wharfSelectedByRoad) {
+        route = await RoutingService.getRoadRoute(origin, tour.crossing!.davaoWharf);
+      } else {
+        final candidates = await Future.wait(
+          PortLocations.channelCrossings.map((crossing) async => (
+            crossing: crossing,
+            route: await RoutingService.getRoadRoute(origin, crossing.davaoWharf),
+          )),
+        );
+        if (!stillCurrent()) return;
+        final reachable = candidates.where((candidate) => candidate.route != null).toList()
+          ..sort((a, b) => a.route!.distanceKm.compareTo(b.route!.distanceKm));
+        if (reachable.isNotEmpty) {
+          tour.selectWharf(reachable.first.crossing);
+          AppState.saveTourProgress();
+          route = reachable.first.route;
+        }
+      }
+    } else {
+      route = await RoutingService.getRoute(
+        waypoints: [origin, ...day.stops.map((stop) => stop.point)],
+        allowMainlandCrossing: false,
+      );
+    }
+
+    if (!stillCurrent()) return;
+    final roads = stage == TourStage.toWharf
+        ? [if (route != null) route.points]
+        : route?.roadSegments ?? <List<LatLng>>[];
+    final boats = route?.boatSegments ?? <List<LatLng>>[];
+    setState(() {
+      _tourRoadLoading = false;
+      _tourRoadUnavailable = roads.isEmpty || (route?.missingRoadLegs ?? 0) > 0;
+      _tourRoadSegments = roads;
+      _boatSegments = boats;
+    });
+    final bounds = [...roads.expand((leg) => leg), ...boats.expand((leg) => leg)];
+    if (bounds.isEmpty && tour.target != null) bounds.addAll([origin, tour.target!.point]);
+    if (bounds.isNotEmpty) _fitTourAfterFrame(bounds, stillCurrent);
+  }
+
+  void _fitTourAfterFrame(List<LatLng> points, bool Function() stillCurrent) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (stillCurrent()) _fitRouteBounds(points);
     });
   }
+
+  Future<void> _previewDayRoute(TourNavigation tour) async {
+    final points = tour.day.stops.map((stop) => stop.point).toList();
+    if (tour.stage != TourStage.waitingForGps || points.length < 2) return;
+    final request = ++_tourRequest;
+    setState(() {
+      _previewingDay = true;
+      _tourRoadLoading = true;
+      _tourRoadUnavailable = false;
+    });
+    final route = await RoutingService.getRoute(
+      waypoints: points,
+      allowMainlandCrossing: false,
+    );
+    if (!mounted || request != _tourRequest ||
+        !identical(tour, AppState.activeTour)) {
+      return;
+    }
+    setState(() {
+      _tourRoadLoading = false;
+      _tourRoadSegments = route?.roadSegments ?? [];
+      _boatSegments = route?.boatSegments ?? [];
+      _tourRoadUnavailable = route == null || route.missingRoadLegs > 0;
+    });
+  }
+
+  void _applyPosition(Position position) {
+    setState(() {
+      _currentLocation = LatLng(position.latitude, position.longitude);
+      _locationAccuracy = position.accuracy;
+      _lastLocationFix = position.timestamp;
+    });
+    if (AppState.activeTour != null) {
+      _updateActiveTour();
+    } else {
+      _checkTourArrival(position);
+    }
+  }
+
+  Future<void> _refreshTourLocation() async {
+    if (_requestingLocation) return;
+    if (_locationSubscription == null) {
+      await _initLocation();
+      return;
+    }
+    _requestingLocation = true;
+    try {
+      final position = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+        timeLimit: const Duration(seconds: 12),
+      );
+      if (mounted) _applyPosition(position);
+    } catch (error) {
+      debugPrint('Could not refresh tour location: $error');
+    } finally {
+      _requestingLocation = false;
+    }
+  }
+
 
   void _checkTourArrival(Position position) {
     if (!AppState.hasActiveRoute || _routeWaypoints.length <= 1) return;
@@ -323,6 +533,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
     if (AppState.hasActiveRoute && AppState.activeRoutePolyline != null && AppState.activeRoutePolyline!.isNotEmpty) {
       setState(() {
         _routePolyline = List.from(AppState.activeRoutePolyline!);
+        _boatSegments = List.from(AppState.boatCrossingSegments);
         _routeWaypoints = List.from(AppState.activeRouteWaypoints ?? []);
         _routeWaypointNames = List.from(AppState.activeRouteWaypointNames ?? []);
         _routeDistanceKm = AppState.activeRouteDistanceKm;
@@ -335,9 +546,10 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
         });
       }
     } else {
-      if (_routePolyline.isNotEmpty) {
+      if (_routePolyline.isNotEmpty || _boatSegments.isNotEmpty) {
         setState(() {
           _routePolyline = [];
+          _boatSegments = [];
           _routeWaypoints = [];
           _routeWaypointNames = [];
           _routeDistanceKm = null;
@@ -348,10 +560,183 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
     }
   }
 
+  List<Marker> _stagedMarkers(TourNavigation tour) {
+    if (tour.stage == TourStage.destinations ||
+        tour.stage == TourStage.waitingForGps) {
+      return [
+        for (final (index, stop) in tour.day.stops.indexed)
+          Marker(
+            point: stop.point,
+            width: 124,
+            height: 78,
+            alignment: Alignment.topCenter,
+            child: _RouteTourStopMarker(
+              label: stop.name,
+              stopIndex: index + 1,
+              totalStops: tour.day.stops.length,
+              isCompleted: tour.stage == TourStage.destinations &&
+                  index < tour.stopIndex,
+              isTarget: tour.stage == TourStage.destinations &&
+                  index == tour.stopIndex,
+              onTap: () => _flyTo(stop.point, zoom: 16),
+            ),
+          ),
+      ];
+    }
+    final target = tour.target;
+    if (target == null) return const [];
+    return [
+      if (tour.stage == TourStage.ferry)
+        Marker(
+          point: tour.crossing!.davaoWharf,
+          width: 110,
+          height: 70,
+          alignment: Alignment.topCenter,
+          child: _RouteStartMarker(label: tour.crossing!.davaoWharfName),
+        ),
+      Marker(
+        point: target.point,
+        width: 110,
+        height: 70,
+        alignment: Alignment.topCenter,
+        child: _RouteEndMarker(label: target.name),
+      ),
+    ];
+  }
+
+  Widget _buildStagedSummary(TourNavigation tour) {
+    final target = tour.target;
+    final heading = switch (tour.stage) {
+      TourStage.waitingForDay => 'Day ${tour.day.number} is pending',
+      TourStage.waitingForGps => 'Day ${tour.day.number} preview',
+      TourStage.toWharf => 'Go to ${target!.name}',
+      TourStage.ferry => 'Ferry to ${target!.name}',
+      TourStage.destinations => 'Next: ${target!.name}',
+      TourStage.finished => 'Tour complete',
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: _GlassPanel(
+        borderRadius: 22,
+        child: ListTile(
+          leading: Icon(
+            tour.stage == TourStage.ferry
+                ? Icons.directions_boat_rounded
+                : Icons.route_rounded,
+            color: _P.blue,
+          ),
+          title: Text(
+            heading,
+            style: const TextStyle(color: _P.deepNavy, fontWeight: FontWeight.w800),
+          ),
+          subtitle: Text(
+            tour.stage == TourStage.destinations
+                ? 'Day ${tour.day.number} · Stop ${tour.stopIndex + 1} of ${tour.day.stops.length}'
+                : 'Day ${tour.day.number}',
+            style: const TextStyle(color: _P.inkSoft),
+          ),
+          trailing: IconButton(
+            onPressed: AppState.clear,
+            tooltip: 'Clear route',
+            color: _P.navy,
+            icon: const Icon(Icons.close_rounded),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStagedDeck(TourNavigation tour, double bottomOffset) {
+    final date = MaterialLocalizations.of(context).formatMediumDate(tour.dayDate);
+    final accuracy = _locationAccuracy;
+    final message = switch (tour.stage) {
+      TourStage.waitingForDay => 'Starts $date at 12:00 AM, Samal time.',
+      TourStage.waitingForGps =>
+        'Today’s stops are shown. Live directions need a fresh location accurate to 100 m or better.',
+      TourStage.toWharf => 'The ferry crossing appears when GPS confirms you reached the wharf.',
+      TourStage.ferry => 'Follow the dashed ferry crossing. Island directions appear after you reach the pier.',
+      TourStage.destinations => 'Showing Day ${tour.day.number} only. Stops are checked off as you reach them.',
+      TourStage.finished => 'You reached all stops on the active day.',
+    };
+    return AnimatedPositioned(
+      duration: const Duration(milliseconds: 320),
+      bottom: bottomOffset,
+      left: 16,
+      right: 16,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: _GlassPanel(
+            borderRadius: 22,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(message, style: const TextStyle(color: _P.deepNavy)),
+                  if (tour.stage == TourStage.waitingForGps &&
+                      accuracy != null && accuracy.isFinite && accuracy > 100)
+                    Text(
+                      'Reported location accuracy: about ${accuracy.round()} m.',
+                      style: const TextStyle(color: _P.inkSoft, fontSize: 12),
+                    ),
+                  if (tour.futureDays > 0)
+                    Text(
+                      '${tour.futureDays} later day(s) pending',
+                      style: const TextStyle(color: _P.inkSoft, fontSize: 12),
+                    ),
+                  if (_tourRoadLoading)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 10),
+                      child: LinearProgressIndicator(),
+                    ),
+                  if (_tourRoadUnavailable)
+                    TextButton.icon(
+                      onPressed: () {
+                        if (_previewingDay) {
+                          _previewDayRoute(tour);
+                        } else {
+                          _updateActiveTour(recalculate: true);
+                        }
+                      },
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: const Text('Some road directions are unavailable. Retry'),
+                    ),
+                  if (tour.stage == TourStage.waitingForGps)
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        TextButton(
+                          style: TextButton.styleFrom(foregroundColor: _P.navy),
+                          onPressed: _refreshTourLocation,
+                          child: const Text('Check location'),
+                        ),
+                        if (tour.day.stops.length > 1 && !_previewingDay)
+                          TextButton(
+                            style: TextButton.styleFrom(foregroundColor: _P.navy),
+                            onPressed: () => _previewDayRoute(tour),
+                            child: const Text('Preview day route'),
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _fitRouteBounds(List<LatLng> points) {
     if (points.isEmpty) return;
     try {
-      final bounds = LatLngBounds.fromPoints(points);
+      final allPoints = List<LatLng>.from(points);
+      for (final seg in _boatSegments) {
+        allPoints.addAll(seg);
+      }
+      final bounds = LatLngBounds.fromPoints(allPoints);
       _mapController.fitCamera(
         CameraFit.bounds(
           bounds: bounds,
@@ -363,62 +748,25 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
     }
   }
 
-  Future<void> _calculateRoute({
-    required LatLng start,
+  void _calculateRoute({
     required LatLng destination,
-    required String startName,
     required String destinationName,
-  }) async {
-    setState(() => _isCalculatingRoute = true);
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            const SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-            ),
-            const SizedBox(width: 12),
-            Expanded(child: Text('Calculating route: $startName → $destinationName...')),
-          ],
-        ),
-        duration: const Duration(seconds: 3),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
-
-    final route = await RoutingService.getRoute(
-      waypoints: [start, destination],
-      waypointNames: [startName, destinationName],
-    );
-
-    if (mounted) {
-      setState(() {
-        _isCalculatingRoute = false;
-        if (route != null && route.points.isNotEmpty) {
-          _routePolyline = route.points;
-          _routeWaypoints = [start, destination];
-          _routeWaypointNames = [startName, destinationName];
-          _routeDistanceKm = route.distanceKm;
-          _routeDurationMinutes = route.durationMinutes;
-
-          AppState.setActiveRoute(
-            polyline: route.points,
-            waypoints: [start, destination],
-            waypointNames: [startName, destinationName],
-            distanceKm: route.distanceKm,
-            durationMinutes: route.durationMinutes,
-          );
-        }
-      });
-
-      if (_routePolyline.isNotEmpty) {
-        _fitRouteBounds(_routePolyline);
-      }
+  }) {
+    if (hasKnownUnverifiedSamalPin(destinationName) ||
+        !PortLocations.isRoutableDestination(destination)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Check the map pin for $destinationName before starting directions.')),
+      );
+      return;
     }
+    AppState.startTour(TourNavigation(
+      startDate: TourNavigation.samalDate(DateTime.now()),
+      days: [TourDay(1, [(point: destination, name: destinationName)])],
+    ));
+    // GPS may have been denied or unavailable when the map first opened.
+    if (_currentLocation == null) _initLocation();
   }
+
 
   Future<void> _recalculateFromCurrentLocation() async {
     if (_routeWaypoints.isEmpty) return;
@@ -474,6 +822,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
         _isCalculatingRoute = false;
         if (route != null && route.points.isNotEmpty) {
           _routePolyline = route.points;
+          _boatSegments = route.boatSegments;
           _routeWaypoints = remainingWaypoints;
           _routeWaypointNames = remainingNames;
           _routeDistanceKm = route.distanceKm;
@@ -485,6 +834,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
             waypointNames: remainingNames,
             distanceKm: route.distanceKm,
             durationMinutes: route.durationMinutes,
+            boatSegments: route.boatSegments,
           );
         }
       });
@@ -497,12 +847,17 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
 
   void _routeToNearestAttraction() {
     if (_allPlaces.isEmpty) return;
-    final start = _currentLocation ?? const LatLng(7.085, 125.730);
+    final startInfo = PortLocations.getOptimalStartingPoint(liveLocation: _currentLocation);
+    final start = startInfo.point;
 
     MapPlace? nearest;
     double minDistance = double.infinity;
 
     for (final place in _allPlaces) {
+      if (hasKnownUnverifiedSamalPin(place.name) ||
+          !PortLocations.isRoutableDestination(place.coords)) {
+        continue;
+      }
       final dist = Geolocator.distanceBetween(
         start.latitude,
         start.longitude,
@@ -517,9 +872,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
 
     if (nearest != null) {
       _calculateRoute(
-        start: start,
         destination: nearest.coords,
-        startName: _currentLocation != null ? 'My Location' : 'Current Center',
         destinationName: nearest.name,
       );
     }
@@ -587,6 +940,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    _tourClock?.cancel();
     AppState.routeUpdateNotifier.removeListener(_onAppStateChanged);
     MapPage.isInteracting.removeListener(_onInteractionChanged);
     _mapIdleTimer?.cancel();
@@ -605,7 +959,8 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
     final isInteracting = MapPage.isInteracting.value;
     final bottomOffset = isInteracting ? 16.0 : 88.0;
     final fabBaseOffset = isInteracting ? 180.0 : 252.0;
-    final bool hasActivePlan = _routePolyline.isNotEmpty;
+    final tour = AppState.activeTour;
+    final bool hasActivePlan = tour != null || _routePolyline.isNotEmpty;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -648,26 +1003,28 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
               },
             ),
             children: [
-              if (_isSatelliteMode) ...[
-                TileLayer(
-                  urlTemplate: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-                  userAgentPackageName: 'com.samal.nav',
-                  maxZoom: 19,
-                ),
-                TileLayer(
-                  urlTemplate: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
-                  userAgentPackageName: 'com.samal.nav',
-                  maxZoom: 19,
-                ),
-              ] else
-                TileLayer(
-                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                  userAgentPackageName: 'com.samal.nav',
-                  maxZoom: 19,
-                ),
+              TileLayer(
+                key: ValueKey(_isSatelliteMode),
+                urlTemplate: _isSatelliteMode
+                    ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+                    : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                userAgentPackageName: 'com.samal.nav',
+                maxZoom: 19,
+              ),
 
               // ── Route Polylines (matching OpenStreetMap / Leaflet Routing) ──
-              if (_routePolyline.length >= 2) ...[
+              if (tour != null && _tourRoadSegments.isNotEmpty)
+                PolylineLayer(polylines: [
+                  for (final leg in _tourRoadSegments)
+                    Polyline(
+                      points: leg,
+                      color: const Color(0xFF5B73F2),
+                      strokeWidth: 5.5,
+                      borderColor: Colors.white,
+                      borderStrokeWidth: 1.5,
+                    ),
+                ]),
+              if (tour == null && _routePolyline.length >= 2) ...[
                 // Outer white casing for high contrast on roads/water
                 PolylineLayer(
                   polylines: [
@@ -690,11 +1047,41 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
                 ),
               ],
 
+              // ── Boat / Sea Crossing Dashed Polylines ("cutted line" across sea to Talicud Island) ──
+              if (_boatSegments.isNotEmpty) ...[
+                // Outer casing for high contrast on water
+                PolylineLayer(
+                  polylines: [
+                    for (final seg in _boatSegments)
+                      Polyline(
+                        points: seg,
+                        color: Colors.white.withValues(alpha: 0.95),
+                        strokeWidth: 8.0,
+                        pattern: StrokePattern.dashed(segments: const [12, 8]),
+                      ),
+                  ],
+                ),
+                // Inner dashed boat line (sea cyan blue)
+                PolylineLayer(
+                  polylines: [
+                    for (final seg in _boatSegments)
+                      Polyline(
+                        points: seg,
+                        color: const Color(0xFF0284C7),
+                        strokeWidth: 5.0,
+                        pattern: StrokePattern.dashed(segments: const [12, 8]),
+                      ),
+                  ],
+                ),
+              ],
+
               // ── Place & Route Markers ─────────────────────────────
               MarkerLayer(
                 markers: [
                   // Multi-Stop Tour Waypoints
-                  if (_routeWaypoints.length > 2) ...[
+                  if (tour != null)
+                    ..._stagedMarkers(tour)
+                  else if (_routeWaypoints.length > 2) ...[
                     // Origin / My Location Start Marker
                     Marker(
                       point: _routeWaypoints.first,
@@ -882,10 +1269,51 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
                     child: Center(
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 600),
-                        child: _buildRouteSummaryCard(),
+                        child: tour == null
+                            ? _buildRouteSummaryCard()
+                            : _buildStagedSummary(tour),
                       ),
                     ),
                   ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 5, right: 18),
+                    child: Material(
+                      color: const Color(0xEFFFFFFF),
+                      borderRadius: BorderRadius.circular(8),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => showAboutDialog(
+                          context: context,
+                          applicationName: 'Map sources',
+                          children: [
+                            const SelectableText(
+                              '© OpenStreetMap contributors (ODbL)\n'
+                              'https://www.openstreetmap.org/copyright',
+                            ),
+                            if (_isSatelliteMode)
+                              const Padding(
+                                padding: EdgeInsets.only(top: 12),
+                                child: Text('Satellite imagery by Esri and its data providers.'),
+                              ),
+                          ],
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                          child: Text(
+                            _isSatelliteMode
+                                ? (hasActivePlan
+                                    ? 'Esri · © OpenStreetMap contributors'
+                                    : 'Esri')
+                                : '© OpenStreetMap contributors',
+                            style: const TextStyle(color: _P.deepNavy, fontSize: 10),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -954,6 +1382,8 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
                 ),
               ),
             )
+          else if (tour != null)
+            _buildStagedDeck(tour, bottomOffset)
           else
             _buildTourNavigationDeck(bottomOffset),
 
@@ -976,13 +1406,14 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
             curve: Curves.easeOutCubic,
             bottom: fabBaseOffset + 60,
             right: 18,
-            child: _GlassFab(
-              icon: _isSatelliteMode
-                  ? Icons.map_rounded
-                  : Icons.satellite_alt_rounded,
-              onTap: () {
-                setState(() => _isSatelliteMode = !_isSatelliteMode);
-              },
+            child: Tooltip(
+              message: _isSatelliteMode ? 'Show street map' : 'Show satellite',
+              child: _GlassFab(
+                icon: _isSatelliteMode
+                    ? Icons.map_rounded
+                    : Icons.satellite_alt_rounded,
+                onTap: () => setState(() => _isSatelliteMode = !_isSatelliteMode),
+              ),
             ),
           ),
 
@@ -1019,7 +1450,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           image: DecorationImage(
-            image: NetworkImage(place.imageUrl),
+            image: DestinationPhoto.provider(place.imageUrl),
             fit: BoxFit.cover,
             colorFilter: ColorFilter.mode(
               Colors.black.withValues(alpha: 0.38),
@@ -1165,7 +1596,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
               children: [
                  ClipRRect(
                   borderRadius: BorderRadius.circular(16),
-                  child: Image.network(
+                  child: DestinationPhoto(
                     place.imageUrl,
                     width: 52,
                     height: 52,
@@ -1245,12 +1676,8 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
                   child: GestureDetector(
                     onTap: () {
                       Navigator.pop(ctx);
-                      final start = _currentLocation ?? const LatLng(7.0425, 125.5684);
-                      final startLabel = _currentLocation != null ? 'My Location' : 'Talomo, Davao';
                       _calculateRoute(
-                        start: start,
                         destination: place.coords,
-                        startName: startLabel,
                         destinationName: place.name,
                       );
                     },
@@ -1448,6 +1875,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
             onPressed: () {
               setState(() {
                 _routePolyline.clear();
+                _boatSegments.clear();
                 _routeWaypoints.clear();
                 _routeWaypointNames.clear();
                 _routeDistanceKm = null;
@@ -1692,6 +2120,7 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
                           _journeyStarted = false;
                           AppState.clear();
                           _routePolyline.clear();
+                          _boatSegments.clear();
                           _routeWaypoints.clear();
                           _routeWaypointNames.clear();
                           _routeDistanceKm = null;

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'samal_destination_pins.dart';
+import '../utils/destination_photo_url.dart';
 import 'price_info.dart';
 
 /// Provenance is assigned by the repository boundary; IDs alone do not prove
@@ -16,8 +18,10 @@ class DestinationRecord {
   final String id;
   final String name;
   final String location;
-  final double lat;
-  final double lng;
+  final double _latitude;
+  final double _longitude;
+  double get lat => correctedSamalDestinationPin(name)?.latitude ?? _latitude;
+  double get lng => correctedSamalDestinationPin(name)?.longitude ?? _longitude;
   final String? categoryId;
   final String category;
   /// Parsed 0..5 value, retained even if provenance is not verified.
@@ -48,8 +52,8 @@ class DestinationRecord {
     required this.id,
     required this.name,
     required this.location,
-    required this.lat,
-    required this.lng,
+    required double lat,
+    required double lng,
     this.categoryId,
     required this.category,
     required this.rating,
@@ -71,7 +75,9 @@ class DestinationRecord {
     this.source = DestinationRecordSource.unknown,
     this.hasUsableCoordinates = false,
     this.hasUsableVisitDuration = false,
-  }) : _explicitGalleryUrls = explicitGalleryUrls ?? const [];
+  }) : _latitude = lat,
+       _longitude = lng,
+       _explicitGalleryUrls = explicitGalleryUrls ?? const [];
 
   bool get isActive => status == 'active';
   bool get isMaintenance => status == 'maintenance';
@@ -101,8 +107,10 @@ class DestinationRecord {
 
   /// Primary image URL with fallback
   String get primaryImageUrl {
-    if (imageUrl != null && imageUrl!.isNotEmpty) return imageUrl!;
-    if (imageUrls.isNotEmpty) return imageUrls.first;
+    for (final value in [imageUrl, ...imageUrls, ..._explicitGalleryUrls]) {
+      final url = destinationPhotoUrl(value);
+      if (url != null) return url;
+    }
     // Check specific photo by destination name first
     final specific = _fallbackImageForName(name);
     if (specific != null && specific.isNotEmpty) return specific;
@@ -112,9 +120,16 @@ class DestinationRecord {
 
   /// Gallery URLs
   List<String> get galleryUrls {
-    if (_explicitGalleryUrls.isNotEmpty) return _explicitGalleryUrls;
-    if (imageUrls.length <= 1) return [];
-    return imageUrls.sublist(1);
+    final urls = _explicitGalleryUrls.isNotEmpty
+        ? _explicitGalleryUrls
+        : imageUrls;
+    final primary = primaryImageUrl;
+    return urls
+        .map(destinationPhotoUrl)
+        .nonNulls
+        .where((url) => url != primary)
+        .toSet()
+        .toList();
   }
 
   /// Category icon

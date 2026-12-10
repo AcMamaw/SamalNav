@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../utils/destination_photo_url.dart';
 import '../../theme/palette.dart';
+import '../../widgets/destination_photo.dart';
 
 // Same AppPalette shorthand used across the app
 typedef _P = AppPalette;
@@ -32,6 +34,20 @@ class FavoriteItem {
     required this.gradient,
     this.isLiked = true,
   });
+
+  factory FavoriteItem.fromRow(Map<String, dynamic> row) {
+    final category = row['category'] as String? ?? 'Island';
+    return FavoriteItem(
+      id: row['id'].toString(),
+      destinationId: row['destination_id']?.toString(),
+      name: row['place_name'] as String? ?? 'Samal Destination',
+      location: row['location'] as String? ?? 'Samal Island',
+      rating: parseValidRating(row['rating']),
+      category: category,
+      imageUrl: row['image_url'] as String?,
+      gradient: gradientForCategory(category),
+    );
+  }
 
   static double? parseValidRating(Object? raw) {
     final value = switch (raw) {
@@ -68,9 +84,8 @@ class FavoriteItem {
 
   /// Resolve primary image URL with intelligent name/category fallbacks
   String get resolvedImageUrl {
-    if (imageUrl != null && imageUrl!.trim().startsWith('http')) {
-      return imageUrl!.trim();
-    }
+    final photoUrl = destinationPhotoUrl(imageUrl);
+    if (photoUrl != null) return photoUrl;
     // If the name was saved as a raw image URL
     if (name.trim().startsWith('http')) {
       return name.trim();
@@ -238,19 +253,7 @@ class _FavoritePageState extends State<FavoritePage> {
           .eq('user_id', user.id)
           .order('created_at', ascending: false);
 
-      final List<FavoriteItem> loaded = (data as List).map((row) {
-        final category = (row['category'] as String?) ?? 'Island';
-        return FavoriteItem(
-          id: row['id'].toString(),
-          destinationId: row['destination_id']?.toString(),
-          name: row['place_name'] as String? ?? 'Samal Destination',
-          location: row['location'] as String? ?? 'Samal Island',
-          rating: (row['rating'] as num?)?.toDouble() ?? 4.8,
-          category: category,
-          imageUrl: row['image_url'] as String?,
-          gradient: FavoriteItem.gradientForCategory(category),
-        );
-      }).toList();
+      final loaded = data.map(FavoriteItem.fromRow).toList();
 
       if (mounted) setState(() => _favorites = loaded);
     } catch (e) {
@@ -285,11 +288,12 @@ class _FavoritePageState extends State<FavoritePage> {
                 if (user == null) return;
                 await _supabase.from('favorites').insert({
                   'user_id': user.id,
+                  'destination_id': item.destinationId,
                   'place_name': item.name,
                   'location': item.location,
                   'rating': item.rating,
                   'category': item.category,
-                  'image_url': item.imageUrl,
+                  if (item.imageUrl != null) 'image_url': item.imageUrl,
                 });
                 _loadFavorites();
               },
@@ -619,7 +623,7 @@ class _FavoritePageState extends State<FavoritePage> {
                 // ── Thumbnail Image with rounded corners ──
                 ClipRRect(
                   borderRadius: BorderRadius.circular(18),
-                  child: Image.network(
+                  child: DestinationPhoto(
                     item.resolvedImageUrl,
                     width: 96,
                     height: 96,
@@ -636,21 +640,6 @@ class _FavoritePageState extends State<FavoritePage> {
                           Icons.image_not_supported_rounded,
                           color: Color(0xFF94A3B8),
                           size: 28,
-                        ),
-                      );
-                    },
-                    loadingBuilder: (context, child, loadingProgress) {
-                      if (loadingProgress == null) return child;
-                      return Container(
-                        width: 96,
-                        height: 96,
-                        color: const Color(0xFFF1F5F9),
-                        child: const Center(
-                          child: SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: _P.blue),
-                          ),
                         ),
                       );
                     },

@@ -4,13 +4,22 @@ import '../../models/destination_record.dart';
 import '../../models/location_verification.dart';
 import '../../services/administrator_service.dart';
 import '../../services/role_service.dart';
+import '../../theme/admin_portal_theme.dart';
 import '../../theme/palette.dart';
+import '../../widgets/admin_portal_shell.dart';
 import '../../widgets/role_dashboard_shell.dart';
 
 typedef _P = AppPalette;
 
 class AdministratorDashboard extends StatefulWidget {
-  const AdministratorDashboard({super.key});
+  const AdministratorDashboard({
+    super.key,
+    this.includeReports = true,
+    this.webPortal = false,
+  });
+
+  final bool includeReports;
+  final bool webPortal;
 
   @override
   State<AdministratorDashboard> createState() => _AdministratorDashboardState();
@@ -30,15 +39,117 @@ class _AdministratorDashboardState extends State<AdministratorDashboard> {
 
   @override
   Widget build(BuildContext context) {
+    final navItems = [
+      const RoleNavItem(icon: Icons.place_rounded, label: 'Destinations'),
+      const RoleNavItem(icon: Icons.verified_rounded, label: 'Verify Locations'),
+      if (widget.includeReports)
+        const RoleNavItem(icon: Icons.analytics_rounded, label: 'Reports'),
+    ];
+    final pages = [
+      _DestinationsTab(webPortal: widget.webPortal),
+      _VerifyLocationsTab(webPortal: widget.webPortal),
+      if (widget.includeReports) const _ReportsTab(),
+    ];
+    if (widget.webPortal) {
+      return AdminPortalShell(navItems: navItems, pages: pages);
+    }
     return RoleDashboardShell(
       role: AppRole.administrator,
       subtitle: 'Tourism Office Control Panel',
-      navItems: const [
-        RoleNavItem(icon: Icons.place_rounded, label: 'Destinations'),
-        RoleNavItem(icon: Icons.verified_rounded, label: 'Verify Locations'),
-        RoleNavItem(icon: Icons.analytics_rounded, label: 'Reports'),
-      ],
-      pages: const [_DestinationsTab(), _VerifyLocationsTab(), _ReportsTab()],
+      navItems: navItems,
+      pages: pages,
+    );
+  }
+}
+
+class _PortalSectionBanner extends StatelessWidget {
+  const _PortalSectionBanner({
+    required this.title,
+    required this.description,
+    this.activeCount = 0,
+    this.totalCount,
+  });
+
+  final String title;
+  final String description;
+  final int activeCount;
+  final int? totalCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = totalCount;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        gradient: AdminPortalTheme.gradient,
+        borderRadius: BorderRadius.circular(24),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          return Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 26,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      description,
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                  ],
+                ),
+              ),
+              if (total != null && total > 0 && constraints.maxWidth >= 425) ...[
+                const SizedBox(width: 24),
+                Semantics(
+                  label: '$activeCount of $total destinations active',
+                  excludeSemantics: true,
+                  child: SizedBox.square(
+                    dimension: 92,
+                    child: DecoratedBox(
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF224A9C),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          SizedBox.square(
+                            dimension: 76,
+                            child: CircularProgressIndicator(
+                              value: activeCount / total,
+                              strokeWidth: 6,
+                              color: const Color(0xFFB1EAC9),
+                              backgroundColor: const Color(0xFF4D71BE),
+                            ),
+                          ),
+                          Text(
+                            '$activeCount / $total',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -46,7 +157,9 @@ class _AdministratorDashboardState extends State<AdministratorDashboard> {
 // ── Destinations ──────────────────────────────────────────────────────
 
 class _DestinationsTab extends StatefulWidget {
-  const _DestinationsTab();
+  const _DestinationsTab({required this.webPortal});
+
+  final bool webPortal;
 
   @override
   State<_DestinationsTab> createState() => _DestinationsTabState();
@@ -143,6 +256,18 @@ class _DestinationsTabState extends State<_DestinationsTab> {
     }
 
     final activeCount = _destinations.where((d) => d.isActive).length;
+    final activeCard = DashboardStatCard(
+      title: 'Active',
+      value: '$activeCount',
+      icon: Icons.check_circle_rounded,
+      accent: const Color(0xFF43A047),
+    );
+    final inactiveCard = DashboardStatCard(
+      title: 'Inactive',
+      value: '${_destinations.length - activeCount}',
+      icon: Icons.block_rounded,
+      accent: Colors.redAccent,
+    );
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -156,35 +281,43 @@ class _DestinationsTabState extends State<_DestinationsTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Control Active / Inactive Destinations',
-                  style: TextStyle(
-                    color: _P.deepNavy,
-                    fontSize: 24,
-                    fontWeight: FontWeight.w900,
+                if (widget.webPortal)
+                  _PortalSectionBanner(
+                    title: 'Destinations',
+                    description:
+                        'Manage the places featured in tourist recommendations.',
+                    activeCount: activeCount,
+                    totalCount: _destinations.length,
+                  )
+                else
+                  const Text(
+                    'Control Active / Inactive Destinations',
+                    style: TextStyle(
+                      color: _P.deepNavy,
+                      fontSize: 24,
+                      fontWeight: FontWeight.w900,
+                    ),
                   ),
-                ),
                 const SizedBox(height: 20),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DashboardStatCard(
-                        title: 'Active',
-                        value: '$activeCount',
-                        icon: Icons.check_circle_rounded,
-                        accent: const Color(0xFF43A047),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: DashboardStatCard(
-                        title: 'Inactive',
-                        value: '${_destinations.length - activeCount}',
-                        icon: Icons.block_rounded,
-                        accent: Colors.redAccent,
-                      ),
-                    ),
-                  ],
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    if (widget.webPortal && constraints.maxWidth < 360) {
+                      return Column(
+                        children: [
+                          activeCard,
+                          const SizedBox(height: 12),
+                          inactiveCard,
+                        ],
+                      );
+                    }
+                    return Row(
+                      children: [
+                        Expanded(child: activeCard),
+                        const SizedBox(width: 12),
+                        Expanded(child: inactiveCard),
+                      ],
+                    );
+                  },
                 ),
                 const SizedBox(height: 24),
                 const DashboardSectionHeader(title: 'All Destinations'),
@@ -256,7 +389,9 @@ class _DestinationsTabState extends State<_DestinationsTab> {
 // ── Verify Locations ──────────────────────────────────────────────────
 
 class _VerifyLocationsTab extends StatefulWidget {
-  const _VerifyLocationsTab();
+  const _VerifyLocationsTab({required this.webPortal});
+
+  final bool webPortal;
 
   @override
   State<_VerifyLocationsTab> createState() => _VerifyLocationsTabState();
@@ -300,14 +435,20 @@ class _VerifyLocationsTabState extends State<_VerifyLocationsTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Verify Location Information',
-                  style: TextStyle(
-                    color: _P.deepNavy,
-                    fontSize: 24,
-                    fontWeight: FontWeight.w900,
+                if (widget.webPortal)
+                  _PortalSectionBanner(
+                    title: 'Verify locations',
+                    description: '${_pending.length} pending for review',
+                  )
+                else
+                  const Text(
+                    'Verify Location Information',
+                    style: TextStyle(
+                      color: _P.deepNavy,
+                      fontSize: 24,
+                      fontWeight: FontWeight.w900,
+                    ),
                   ),
-                ),
                 const SizedBox(height: 20),
                 if (_pending.isEmpty)
                   Container(

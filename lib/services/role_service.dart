@@ -6,6 +6,29 @@ import '../models/app_role.dart';
 class RoleService {
   static SupabaseClient get _client => Supabase.instance.client;
 
+  /// Staff web access requires a server-managed Auth role and a matching profile.
+  static Future<AppRole?> fetchAdministratorPortalRole() async {
+    final user = _client.auth.currentUser;
+    final metadataRole = user?.appMetadata['role'];
+    if (user == null || metadataRole is! String) return null;
+
+    final role = AppRole.fromString(metadataRole);
+    if (role != AppRole.administrator && role != AppRole.superAdmin) return null;
+
+    final profile = await _client
+        .from('profiles')
+        .select('role')
+        .eq('id', user.id)
+        .maybeSingle();
+    final profileRole = profile?['role'];
+    if (_client.auth.currentUser?.id != user.id ||
+        profileRole is! String ||
+        AppRole.fromString(profileRole) != role) {
+      return null;
+    }
+    return role;
+  }
+
   /// Home route for each role after login.
   static String homeRouteFor(AppRole role) {
     switch (role) {

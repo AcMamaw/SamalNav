@@ -1,14 +1,22 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../config/routes.dart';
 import '../../theme/palette.dart';
+import '../../widgets/destination_photo.dart';
 import '../../models/review.dart';
 import '../../models/destination_record.dart';
 import '../../services/destination_service.dart';
+import '../../services/samal_current_weather.dart';
+import 'favorite_page.dart';
 
 typedef _P = AppPalette;
 
 // ── Place Data Model ─────────────────────────────────────────────────
 class Place {
+  final String? destinationId;
+  final String? favoriteRowId;
   final String name;
   final String location;
   final double? rating;
@@ -23,6 +31,8 @@ class Place {
   bool isLiked;
 
   Place({
+    this.destinationId,
+    this.favoriteRowId,
     required this.name,
     required this.location,
     required this.rating,
@@ -67,6 +77,7 @@ class Place {
     }
 
     return Place(
+      destinationId: rec.source == DestinationRecordSource.database ? rec.id : null,
       name: rec.name,
       location: rec.location,
       rating: rec.availableRating,
@@ -104,7 +115,6 @@ List<Place> _allPlaces() => [
       'https://images.unsplash.com/photo-1520454974749-611b7248ffdb?auto=format&fit=crop&w=400&q=80',
       'https://images.unsplash.com/photo-1510414842594-a61c69b5ae57?auto=format&fit=crop&w=400&q=80',
     ],
-    isLiked: true,
   ),
   Place(
     name: 'Kaputian Beach',
@@ -296,6 +306,46 @@ const _notifications = [
 // ═════════════════════════════════════════════════════════════════════
 //  HOME PAGE
 // ═════════════════════════════════════════════════════════════════════
+class _HomeHover extends StatefulWidget {
+  const _HomeHover({required this.child, this.radius = 20});
+
+  final Widget child;
+  final double radius;
+
+  @override
+  State<_HomeHover> createState() => _HomeHoverState();
+}
+
+class _HomeHoverState extends State<_HomeHover> {
+  bool _hovering = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final animate = !MediaQuery.disableAnimationsOf(context);
+    final raised = animate && _hovering;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovering = true),
+      onExit: (_) => setState(() => _hovering = false),
+      child: AnimatedContainer(
+        duration: animate ? const Duration(milliseconds: 200) : Duration.zero,
+        curve: _hovering ? Curves.easeInCubic : Curves.easeOutCubic,
+        transform: Matrix4.translationValues(0, raised ? -3 : 0, 0),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(widget.radius),
+          boxShadow: [
+            BoxShadow(
+              color: raised ? const Color(0x2313315C) : Colors.transparent,
+              blurRadius: raised ? 20 : 0,
+              offset: Offset(0, raised ? 7 : 0),
+            ),
+          ],
+        ),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
@@ -308,8 +358,16 @@ class _HomePageState extends State<HomePage> {
   String _searchQuery = '';
   String _selectedCategory = 'All';
   late List<Place> _places;
+  SupabaseClient? _favoritesClient;
+  String? _favoritesUserId;
+  List<FavoriteItem> _savedFavorites = [];
+  final Set<String> _guestFavorites = {};
+  final Set<String> _pendingFavorites = {};
+  bool _loadingFavorites = false;
+  bool _favoritesUnavailable = false;
   late Timer _clockTimer;
-  DateTime _now = DateTime.now();
+  final _now = ValueNotifier(DateTime.now().toUtc().add(const Duration(hours: 8)));
+  late Future<SamalCurrentWeather?> _weather;
 
   final _categories = [
     {'name': 'All', 'icon': Icons.explore_rounded},
@@ -328,11 +386,20 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     _places = _allPlaces();
     _loadPlaces();
+    _loadFavorites();
+    _weather = SamalCurrentWeather.getCurrent();
     _searchCtrl.addListener(() {
-      setState(() => _searchQuery = _searchCtrl.text.toLowerCase());
+      setState(() => _searchQuery = _searchCtrl.text.trim().toLowerCase());
     });
     _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      setState(() => _now = DateTime.now());
+      final current = DateTime.now().toUtc().add(const Duration(hours: 8));
+      if (current.difference(_now.value).abs() >= const Duration(minutes: 1) ||
+          current.minute != _now.value.minute) {
+        _now.value = current;
+        if (current.minute % 15 == 0) {
+          setState(() => _weather = SamalCurrentWeather.getCurrent());
+        }
+      }
     });
   }
 
@@ -358,6 +425,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _clockTimer.cancel();
+    _now.dispose();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -367,7 +435,73 @@ class _HomePageState extends State<HomePage> {
     return _places.where((p) => p.category.toLowerCase() == _selectedCategory.toLowerCase()).toList();
   }
 
-  List<Place> get _favoritePlaces => _places.where((p) => p.isLiked).toList();
+  Future<void> _loadFavorites() async {
+    final SupabaseClient client;
+    try {
+      client = Supabase.instance.client;
+    } on AssertionError {
+      return;
+    }
+    final userId = client.auth.currentUser?.id;
+    if (userId == null) return;
+    setState(() {
+      _favoritesClient = client;
+      _favoritesUserId = userId;
+      _loadingFavorites = true;
+      _favoritesUnavailable = false;
+    });
+    try {
+      final rows = await client
+          .from('favorites')
+          .select()
+          .eq('user_id', userId)
+          .order('created_at', ascending: false);
+      if (!mounted || client.auth.currentUser?.id != userId) return;
+      setState(() => _savedFavorites = rows.map(FavoriteItem.fromRow).toList());
+    } catch (_) {
+      if (mounted) setState(() => _favoritesUnavailable = true);
+    } finally {
+      if (mounted) setState(() => _loadingFavorites = false);
+    }
+  }
+
+  bool _matchesFavorite(Place place, FavoriteItem item) {
+    if (place.favoriteRowId == item.id) return true;
+    final destinationId = place.destinationId;
+    if (destinationId != null && item.destinationId != null) {
+      return destinationId == item.destinationId;
+    }
+    return place.name.trim().toLowerCase() == item.name.trim().toLowerCase();
+  }
+
+  String _favoriteKey(Place place) => place.name.trim().toLowerCase();
+
+  bool _isFavorite(Place place) => _favoritesUserId == null
+      ? _guestFavorites.contains(_favoriteKey(place))
+      : _savedFavorites.any((item) => _matchesFavorite(place, item));
+
+  List<Place> get _favoritePlaces {
+    if (_favoritesUserId == null) return _places.where(_isFavorite).toList();
+    final seen = <String>{};
+    return [
+      for (final item in _savedFavorites)
+        if (seen.add(item.destinationId ?? item.name.trim().toLowerCase()))
+          _places.where((place) => _matchesFavorite(place, item)).firstOrNull ??
+              Place(
+                destinationId: item.destinationId,
+                favoriteRowId: item.id,
+                name: item.displayName,
+                location: item.location,
+                rating: item.rating,
+                category: item.category,
+                gradient: item.gradient,
+                description: 'Saved destination in Samal.',
+                price: 'Price unavailable',
+                owner: 'Samal Tourism Board',
+                imageUrl: item.resolvedImageUrl,
+              ),
+    ];
+  }
 
   List<Place> get _popularPlaces {
     final sorted = List<Place>.from(_places)
@@ -387,12 +521,71 @@ class _HomePageState extends State<HomePage> {
         .toList();
   }
 
-  void _toggleFavorite(Place place) {
-    setState(() => place.isLiked = !place.isLiked);
+  Future<bool> _toggleFavorite(Place place) async {
+    final key = _favoriteKey(place);
+    final liked = _isFavorite(place);
+    final client = _favoritesClient;
+    final userId = _favoritesUserId;
+    if (_loadingFavorites || _pendingFavorites.contains(key)) return liked;
+
+    if (client == null || userId == null) {
+      setState(() {
+        if (liked) {
+          _guestFavorites.remove(key);
+        } else {
+          _guestFavorites.add(key);
+        }
+      });
+      return !liked;
+    }
+    if (client.auth.currentUser?.id != userId || _favoritesUnavailable) {
+      return liked;
+    }
+
+    setState(() => _pendingFavorites.add(key));
+    try {
+      if (liked) {
+        final ids = _savedFavorites
+            .where((item) => _matchesFavorite(place, item))
+            .map((item) => item.id)
+            .toList();
+        await client.from('favorites').delete().eq('user_id', userId).inFilter('id', ids);
+        if (mounted) {
+          setState(() => _savedFavorites.removeWhere((item) => ids.contains(item.id)));
+        }
+      } else {
+        final values = {
+          'user_id': userId,
+          'destination_id': place.destinationId,
+          'place_name': place.name,
+          'location': place.location,
+          'category': place.category,
+          'rating': place.rating,
+        };
+        final row = place.destinationId == null
+            ? await client.from('favorites').insert(values).select().single()
+            : await client
+                  .from('favorites')
+                  .upsert(values, onConflict: 'user_id,destination_id')
+                  .select()
+                  .single();
+        if (mounted) setState(() => _savedFavorites.insert(0, FavoriteItem.fromRow(row)));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not update your favorites. Try again.')),
+        );
+      }
+      return liked;
+    } finally {
+      if (mounted) setState(() => _pendingFavorites.remove(key));
+    }
+    if (!mounted) return !liked;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          place.isLiked
+          !liked
               ? 'Added ${place.name} to favorites'
               : 'Removed ${place.name} from favorites',
           style: const TextStyle(
@@ -406,6 +599,7 @@ class _HomePageState extends State<HomePage> {
         duration: const Duration(seconds: 2),
       ),
     );
+    return !liked;
   }
 
   void _showNotifications() {
@@ -413,513 +607,162 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _showPlaceDetail(Place place) {
-    Navigator.push(context, MaterialPageRoute(builder: (context) => PlaceDetailsPage(place: place)));
+    place.isLiked = _isFavorite(place);
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PlaceDetailsPage(place: place, onToggleFavorite: _toggleFavorite),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final isSearching = _searchQuery.isNotEmpty;
+    final results = isSearching ? _searchResults : _filteredByCategory;
+    final favorites = _favoritePlaces;
 
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(24, 16, 24, 100),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 600),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // ── Header ─────────────────────────────────────────────
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(2),
-                          decoration: const BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: LinearGradient(
-                              colors: [_P.blue, _P.skyBlue],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                          ),
-                          child: const CircleAvatar(
-                            radius: 20,
-                            backgroundColor: _P.white,
-                            child: Icon(
-                              Icons.person_rounded,
-                              color: _P.deepNavy,
-                              size: 22,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _getGreeting().toUpperCase(),
-                              style: const TextStyle(
-                                color: _P.inkSoft,
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 1.4,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            const Text(
-                              'Hello, Explorer',
-                              style: TextStyle(
-                                color: _P.deepNavy,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.2,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                    GestureDetector(
-                      onTap: _showNotifications,
-                      child: Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: _P.deepNavy.withValues(alpha: 0.06),
-                              blurRadius: 12,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: Stack(
-                          children: [
-                            const Icon(
-                              Icons.notifications_none_rounded,
-                              color: _P.deepNavy,
-                              size: 22,
-                            ),
-                            Positioned(
-                              right: 0,
-                              top: 0,
-                              child: Container(
-                                width: 8,
-                                height: 8,
-                                decoration: const BoxDecoration(
-                                  color: _P.blue,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 28),
-
-                // ── Title ──────────────────────────────────────────────
-                const Text(
-                  'Where do you want\nto explore today?',
-                  style: TextStyle(
-                    color: _P.deepNavy,
-                    fontSize: 30,
-                    fontWeight: FontWeight.w800,
-                    height: 1.18,
-                    letterSpacing: -0.5,
-                  ),
-                ),
-                const SizedBox(height: 22),
-
-                // ── Weather Container ──────────────────────────────────
-                _buildWeatherCard(),
-                const SizedBox(height: 20),
-
-                // ── Search Bar ─────────────────────────────────────────
-                Container(
-                  padding: const EdgeInsets.fromLTRB(20, 6, 6, 6),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(20),
-                    boxShadow: [
-                      BoxShadow(
-                        color: _P.deepNavy.withValues(alpha: 0.05),
-                        blurRadius: 16,
-                        offset: const Offset(0, 8),
-                      ),
-                    ],
-                  ),
-                  child: Row(
+    return ColoredBox(
+      color: const Color(0xFFF6F8FB),
+      child: SafeArea(
+        child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 104),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 960),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
                     children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _searchCtrl,
-                          style: const TextStyle(
-                            color: _P.deepNavy,
-                            fontWeight: FontWeight.w500,
-                          ),
-                          decoration: InputDecoration(
-                            hintText: 'Search beaches, forests, islands…',
-                            hintStyle: TextStyle(
-                              color: _P.inkSoft.withValues(alpha: 0.55),
-                              fontWeight: FontWeight.w500,
-                            ),
-                            border: InputBorder.none,
-                            isCollapsed: true,
-                            suffixIcon: _searchQuery.isNotEmpty
-                                ? GestureDetector(
-                                    onTap: () => _searchCtrl.clear(),
-                                    child: const Icon(
-                                      Icons.close_rounded,
-                                      color: _P.inkSoft,
-                                      size: 18,
-                                    ),
-                                  )
-                                : null,
-                            suffixIconConstraints: const BoxConstraints(
-                              maxHeight: 20,
-                              maxWidth: 30,
-                            ),
-                          ),
+                      const DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: _P.iceBlue,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Padding(
+                          padding: EdgeInsets.all(11),
+                          child: Icon(Icons.explore_rounded, color: _P.navy),
                         ),
                       ),
                       const SizedBox(width: 12),
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: const BoxDecoration(
-                          color: _P.blue,
-                          shape: BoxShape.circle,
+                      const Expanded(
+                        child: Text(
+                          'Samal Nav',
+                          style: TextStyle(
+                            color: _P.deepNavy,
+                            fontSize: 21,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
-                        child: const Icon(
-                          Icons.search_rounded,
-                          color: Colors.white,
-                          size: 20,
+                      ),
+                      _HomeHover(
+                        radius: 24,
+                        child: IconButton.filledTonal(
+                          tooltip: 'Notifications',
+                          style: IconButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: _P.navy,
+                        ),
+                        onPressed: _showNotifications,
+                        icon: const Icon(Icons.notifications_none_rounded),
                         ),
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(height: 30),
-
-                // ── Search Results ─────────────────────────────────────
-                if (isSearching) ...[
-                  Text(
-                    'Results for "$_searchQuery"',
-                    style: const TextStyle(
-                      color: _P.deepNavy,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  if (_searchResults.isEmpty)
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(30),
-                      decoration: BoxDecoration(
-                        color: _P.iceBlue,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Column(
-                        children: [
-                          const Icon(
-                            Icons.search_off_rounded,
-                            color: _P.inkSoft,
-                            size: 40,
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            'No places found for "$_searchQuery"',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: _P.inkSoft,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    )
-                  else
-                    SizedBox(
-                      height: 270,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        clipBehavior: Clip.none,
-                        itemCount: _searchResults.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 16),
-                        itemBuilder: (_, i) => _buildBigCard(_searchResults[i]),
-                      ),
-                    ),
-                  const SizedBox(height: 20),
-                ],
-
-                // ── Categories ─────────────────────────────────────────
-                if (!isSearching) ...[
-                  _sectionHeader('Choose Category', ''),
-                  const SizedBox(height: 16),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    clipBehavior: Clip.none,
-                    child: Row(
-                      children: _categories.map((cat) {
-                        final name = cat['name'] as String;
-                        final icon = cat['icon'] as IconData;
-                        final selected = _selectedCategory == name;
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 10),
-                          child: GestureDetector(
-                            onTap: () =>
-                                setState(() => _selectedCategory = name),
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 250),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 10,
+                  const SizedBox(height: 18),
+                  if (!isSearching) ...[
+                    _HomeHover(radius: 28, child: _buildExploreBanner()),
+                    const SizedBox(height: 16),
+                  ],
+                  _HomeHover(
+                    radius: 18,
+                    child: TextField(
+                      controller: _searchCtrl,
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (_) => FocusScope.of(context).unfocus(),
+                      style: const TextStyle(color: _P.deepNavy),
+                      decoration: InputDecoration(
+                        hintText: 'Search destinations',
+                        hintStyle: const TextStyle(color: _P.inkSoft),
+                        prefixIcon: const Icon(Icons.search_rounded, color: _P.navy),
+                        suffixIcon: _searchCtrl.text.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: 'Clear search',
+                                onPressed: _searchCtrl.clear,
+                                color: _P.inkSoft,
+                                icon: const Icon(Icons.close_rounded),
                               ),
-                              decoration: BoxDecoration(
-                                color: selected ? _P.deepNavy : Colors.white,
-                                borderRadius: BorderRadius.circular(50),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: _P.deepNavy.withValues(
-                                      alpha: selected ? 0.18 : 0.04,
-                                    ),
-                                    blurRadius: 12,
-                                    offset: const Offset(0, 6),
-                                  ),
-                                ],
-                              ),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.all(5),
-                                    decoration: BoxDecoration(
-                                      color: selected
-                                          ? Colors.white.withValues(alpha: 0.15)
-                                          : _P.iceBlue,
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: Icon(
-                                      icon,
-                                      color: selected
-                                          ? _P.skyBlue
-                                          : _P.deepNavy,
-                                      size: 14,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    name,
-                                    style: TextStyle(
-                                      color: selected
-                                          ? Colors.white
-                                          : _P.deepNavy,
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 13.5,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        );
-                      }).toList(),
+                        filled: true,
+                        fillColor: Colors.white,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(18),
+                          borderSide: BorderSide.none,
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(18),
+                          borderSide: const BorderSide(color: _P.blue, width: 2),
+                        ),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 22),
-                  const Text(
-                    'Recommended Places',
-                    style: TextStyle(
-                      color: _P.deepNavy,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                    ),
+                  if (!isSearching) ...[
+                    _HomeHover(child: _buildSamalConditions()),
+                    const SizedBox(height: 20),
+                    _buildCategoryFilters(),
+                    const SizedBox(height: 22),
+                  ],
+                  _homeHeading(
+                    isSearching ? 'Search results' : 'Recommended places',
                   ),
-                  const SizedBox(height: 14),
-
-                  // ── Category Results (horizontal cards) ──────────────
-                  SizedBox(
-                    height: 270,
-                    child: _filteredByCategory.isEmpty
-                        ? Center(
-                            child: Text(
-                              'No ${_selectedCategory.toLowerCase()} spots yet',
-                              style: const TextStyle(
-                                color: _P.inkSoft,
-                                fontSize: 14,
-                              ),
-                            ),
-                          )
-                        : ListView.separated(
-                            scrollDirection: Axis.horizontal,
-                            clipBehavior: Clip.none,
-                            itemCount: _filteredByCategory.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(width: 16),
-                            itemBuilder: (_, i) =>
-                                _buildBigCard(_filteredByCategory[i]),
-                          ),
-                  ),
-                  const SizedBox(height: 34),
-
-                  // ── Favorite Places ──────────────────────────────────
-                  _sectionHeaderWithIcon(
-                    'Favorite Places',
-                    Icons.favorite_rounded,
-                    Colors.redAccent,
-                    '${_favoritePlaces.length} saved',
-                    onTap: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: const Text(
-                            'Navigating to all favorites...',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          backgroundColor: _P.deepNavy,
-                          behavior: SnackBarBehavior.floating,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          duration: const Duration(seconds: 1),
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  if (_favoritePlaces.isEmpty)
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(30),
-                      decoration: BoxDecoration(
-                        color: _P.iceBlue,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: const Column(
-                        children: [
-                          Icon(
-                            Icons.favorite_border_rounded,
-                            color: _P.inkSoft,
-                            size: 36,
-                          ),
-                          SizedBox(height: 12),
-                          Text(
-                            'No favorites yet!',
-                            style: TextStyle(
-                              color: _P.deepNavy,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          SizedBox(height: 4),
-                          Text(
-                            'Tap the heart on any place to save it here.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: _P.inkSoft, fontSize: 13),
-                          ),
-                        ],
-                      ),
+                  const SizedBox(height: 12),
+                  if (results.isEmpty)
+                    _homeEmptyState(
+                      isSearching
+                          ? 'No places match “${_searchCtrl.text.trim()}”.'
+                          : 'No places in this category yet.',
+                      Icons.search_off_rounded,
                     )
                   else
-                    SizedBox(
-                      height: 120,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        clipBehavior: Clip.none,
-                        itemCount: _favoritePlaces.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 12),
-                        itemBuilder: (_, i) =>
-                            _buildFavChip(_favoritePlaces[i]),
+                    _buildPlaceShelf(results),
+                  if (!isSearching) ...[
+                    const SizedBox(height: 26),
+                    _homeHeading('Favorite places'),
+                    const SizedBox(height: 12),
+                    if (_loadingFavorites)
+                      _homeEmptyState('Loading favorites…', Icons.favorite_border_rounded)
+                    else if (_favoritesUnavailable)
+                      OutlinedButton(onPressed: _loadFavorites, child: const Text('Retry loading favorites'))
+                    else if (favorites.isEmpty)
+                      _homeEmptyState(
+                        'Tap the heart on a place to save it here.',
+                        Icons.favorite_border_rounded,
+                      )
+                    else
+                      SizedBox(
+                        height: 120,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.only(top: 5),
+                          itemCount: favorites.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 12),
+                          itemBuilder: (_, index) => _HomeHover(
+                            child: _buildFavChip(favorites[index]),
+                          ),
+                        ),
                       ),
-                    ),
-                  const SizedBox(height: 34),
-
-                  // ── Popular Places ───────────────────────────────────
-                  _sectionHeaderWithIcon(
-                    'Popular in Samal',
-                    Icons.local_fire_department_rounded,
-                    _P.blue,
-                    'Top rated',
-                    onTap: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: const Text(
-                            'Viewing top rated places...',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          backgroundColor: _P.blue,
-                          behavior: SnackBarBehavior.floating,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          duration: const Duration(seconds: 1),
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    height: 270,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      clipBehavior: Clip.none,
-                      itemCount: _popularPlaces.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 16),
-                      itemBuilder: (_, i) => _buildBigCard(_popularPlaces[i]),
-                    ),
-                  ),
-                  const SizedBox(height: 34),
-
-                  // ── Popular Packages ─────────────────────────────────
-                  _sectionHeader(
-                    'Popular Packages',
-                    'See all',
-                    onTap: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: const Text(
-                            'Viewing all packages...',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          backgroundColor: _P.navy,
-                          behavior: SnackBarBehavior.floating,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          duration: const Duration(seconds: 1),
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  _packageCard(
-                    'Island Hopping, 3 Days',
-                    'Samal · Talikud · Eden',
-                    '₱4,500 / person',
-                    'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=300&q=80',
-                  ),
-                  const SizedBox(height: 12),
-                  _packageCard(
-                    'Forest Trek & Falls',
-                    'Hagimit · Maxima · Ligid',
-                    '₱2,800 / person',
-                    'https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?auto=format&fit=crop&w=300&q=80',
-                  ),
-                  const SizedBox(height: 12),
-                  _packageCard(
-                    'Sunset Mountain Tour',
-                    'Mt. Puting Bato · Bali-Bali',
-                    '₱1,500 / person',
-                    'https://images.unsplash.com/photo-1501785888041-af3ef285b470?auto=format&fit=crop&w=300&q=80',
-                  ),
+                    const SizedBox(height: 26),
+                    _homeHeading('Popular in Samal'),
+                    const SizedBox(height: 12),
+                    _buildPlaceShelf(_popularPlaces),
+                    const SizedBox(height: 26),
+                    _buildCircuitPlanning(),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
@@ -927,12 +770,270 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  // ═══════════════════════════════════════════════════════════════════
-  //  CARD WIDGETS
-  // ═══════════════════════════════════════════════════════════════════
+  Widget _buildExploreBanner() {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(28),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: Image.asset(
+              'assets/images/entry-coast.jpg',
+              fit: BoxFit.cover,
+              alignment: Alignment.centerRight,
+              excludeFromSemantics: true,
+              errorBuilder: (_, _, _) => const ColoredBox(color: _P.navy),
+            ),
+          ),
+          const Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.bottomLeft,
+                  end: Alignment.topRight,
+                  colors: [Color(0xFF0A1F44), Color(0xD50A1F44), Color(0x2513315C)],
+                  stops: [0, 0.52, 1],
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Explore Samal',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 35,
+                    fontWeight: FontWeight.w800,
+                    height: 1.08,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'Find beaches, waterfalls, and places to visit.',
+                  style: TextStyle(color: Colors.white, fontSize: 14),
+                ),
+                const SizedBox(height: 18),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFFDCF7DB),
+                    foregroundColor: _P.deepNavy,
+                    minimumSize: const Size(0, 50),
+                    padding: const EdgeInsets.symmetric(horizontal: 21),
+                    textStyle: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  onPressed: () => Navigator.of(context).pushReplacementNamed(
+                    AppRoutes.plan,
+                    arguments: {'isTabSwitch': true},
+                  ),
+                  icon: const Icon(Icons.explore_rounded, size: 22),
+                  label: const Text('Let’s plan a trip'),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSamalConditions() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: const Color(0xFFDCE5F2)),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: ValueListenableBuilder<DateTime>(
+              valueListenable: _now,
+              builder: (context, time, _) {
+                final localizations = MaterialLocalizations.of(context);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Samal local time',
+                      style: TextStyle(color: _P.inkSoft, fontSize: 12),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      localizations.formatTimeOfDay(
+                        TimeOfDay(hour: time.hour, minute: time.minute),
+                        alwaysUse24HourFormat:
+                            MediaQuery.alwaysUse24HourFormatOf(context),
+                      ),
+                      style: const TextStyle(
+                        color: _P.deepNavy,
+                        fontSize: 24,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    Text(
+                      localizations.formatMediumDate(time),
+                      style: const TextStyle(color: _P.inkSoft, fontSize: 12),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: FutureBuilder<SamalCurrentWeather?>(
+              future: _weather,
+              builder: (context, snapshot) {
+                final weather = snapshot.data;
+                final icon = switch (weather) {
+                  SamalCurrentWeather(code: 0 || 1, isDay: true) =>
+                    Icons.wb_sunny_rounded,
+                  SamalCurrentWeather(code: 0 || 1) => Icons.nights_stay_rounded,
+                  SamalCurrentWeather(code: >= 51 && < 95) => Icons.water_drop_rounded,
+                  SamalCurrentWeather(code: >= 95) => Icons.thunderstorm_rounded,
+                  _ => Icons.cloud_outlined,
+                };
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (weather != null)
+                      Wrap(
+                        alignment: WrapAlignment.end,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 5,
+                        children: [
+                          Icon(icon, color: _P.blue, size: 20),
+                          Text(
+                            '${weather.temperatureC.round()}°C',
+                            style: const TextStyle(
+                              color: _P.deepNavy,
+                              fontSize: 24,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    Text(
+                      weather?.description ??
+                          (snapshot.connectionState == ConnectionState.done
+                              ? 'Weather unavailable'
+                              : 'Loading weather…'),
+                      textAlign: TextAlign.end,
+                      style: const TextStyle(color: _P.inkSoft, fontSize: 12),
+                    ),
+                    const Text(
+                      'Open-Meteo',
+                      style: TextStyle(color: _P.inkSoft, fontSize: 11),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCategoryFilters() {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.only(top: 4, bottom: 3),
+      child: Row(
+        children: [
+          for (final category in _categories)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: _HomeHover(
+                radius: 24,
+                child: ChoiceChip(
+                  label: Text(category['name'] as String),
+                  avatar: Icon(category['icon'] as IconData, size: 17),
+                  selected: _selectedCategory == category['name'],
+                  onSelected: (_) {
+                    setState(() => _selectedCategory = category['name'] as String);
+                  },
+                  showCheckmark: false,
+                  backgroundColor: Colors.white,
+                  selectedColor: _P.iceBlue,
+                  labelStyle: const TextStyle(
+                    color: _P.deepNavy,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  iconTheme: const IconThemeData(color: _P.navy),
+                  side: const BorderSide(color: Color(0xFFDCE5F2)),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPlaceShelf(List<Place> places) {
+    return SizedBox(
+      height: 250,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.only(top: 5, bottom: 8),
+        itemCount: places.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 12),
+        itemBuilder: (_, index) => _HomeHover(
+          radius: 24,
+          child: _buildBigCard(places[index]),
+        ),
+      ),
+    );
+  }
+
+  Widget _homeHeading(String title) {
+    return Semantics(
+      header: true,
+      child: Text(
+        title,
+        style: const TextStyle(
+          color: _P.deepNavy,
+          fontSize: 21,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
+
+  Widget _homeEmptyState(String message, IconData icon) {
+    return _HomeHover(
+      radius: 18,
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: const Color(0xFFDCE5F2)),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, color: _P.navy, size: 21),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(message, style: const TextStyle(color: _P.inkSoft)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   // Big vertical card (for category browsing)
   Widget _buildBigCard(Place place) {
+    final liked = _isFavorite(place);
     final reviews = globalReviews[place.name] ?? [];
     final reviewCount = reviews.length;
     final avgRating = getAverageRating(place.name, place.rating);
@@ -940,8 +1041,7 @@ class _HomePageState extends State<HomePage> {
     return GestureDetector(
       onTap: () => _showPlaceDetail(place),
       child: Container(
-        width: 200,
-        height: 260,
+        width: 224,
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(24),
@@ -964,7 +1064,7 @@ class _HomePageState extends State<HomePage> {
                 child: SizedBox(
                   width: double.infinity,
                   child: place.imageUrl.isNotEmpty
-                      ? Image.network(
+                      ? DestinationPhoto(
                           place.imageUrl,
                           fit: BoxFit.cover,
                           errorBuilder: (context, error, stackTrace) => Container(
@@ -1071,27 +1171,26 @@ class _HomePageState extends State<HomePage> {
                       ),
                     ),
                     const SizedBox(width: 6),
-                    // Heart at the right side
-                    GestureDetector(
-                      onTap: () => _toggleFavorite(place),
-                      child: Container(
-                        padding: const EdgeInsets.all(7),
-                        decoration: BoxDecoration(
-                          color: place.isLiked
-                              ? const Color(0xFFFFECEC)
-                              : const Color(0xFFF3F5F9),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          place.isLiked
-                              ? Icons.favorite_rounded
-                              : Icons.favorite_border_rounded,
-                          color: place.isLiked
-                              ? Colors.redAccent
-                              : const Color(0xFF8C98A9),
-                          size: 17,
-                        ),
+                    IconButton.filledTonal(
+                      tooltip: liked
+                          ? 'Remove ${place.name} from favorites'
+                          : 'Save ${place.name} to favorites',
+                      onPressed: _loadingFavorites ||
+                              _favoritesUnavailable ||
+                              _pendingFavorites.contains(_favoriteKey(place))
+                          ? null
+                          : () => _toggleFavorite(place),
+                      isSelected: liked,
+                      style: IconButton.styleFrom(
+                        backgroundColor: liked
+                            ? const Color(0xFFFFECEC)
+                            : const Color(0xFFF3F5F9),
+                        foregroundColor: liked
+                            ? Colors.redAccent
+                            : _P.inkSoft,
                       ),
+                      icon: const Icon(Icons.favorite_border_rounded, size: 19),
+                      selectedIcon: const Icon(Icons.favorite_rounded, size: 19),
                     ),
                   ],
                 ),
@@ -1112,7 +1211,8 @@ class _HomePageState extends State<HomePage> {
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           image: DecorationImage(
-            image: NetworkImage(place.imageUrl),
+            image: DestinationPhoto.provider(place.imageUrl),
+            onError: (_, _) {},
             fit: BoxFit.cover,
             colorFilter: ColorFilter.mode(
               Colors.black.withValues(alpha: 0.25),
@@ -1200,677 +1300,156 @@ class _HomePageState extends State<HomePage> {
   }
 
   // ═══════════════════════════════════════════════════════════════════
-  //  WEATHER CARD
+  //  CIRCUIT PLANNING
   // ═══════════════════════════════════════════════════════════════════
 
-  Widget _buildWeatherCard() {
-    final months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    final days = [
-      'Monday',
-      'Tuesday',
-      'Wednesday',
-      'Thursday',
-      'Friday',
-      'Saturday',
-      'Sunday',
-    ];
-    final dayName = days[_now.weekday - 1];
-    final dateStr = '${months[_now.month - 1]} ${_now.day}, ${_now.year}';
-    final hour = _now.hour % 12 == 0 ? 12 : _now.hour % 12;
-    final minute = _now.minute.toString().padLeft(2, '0');
-    final second = _now.second.toString().padLeft(2, '0');
-    final amPm = _now.hour >= 12 ? 'PM' : 'AM';
-    final timeStr = '$hour:$minute:$second $amPm';
-
-    // Simulated weather based on time of day
-    final isNight = _now.hour < 6 || _now.hour >= 18;
-    final weatherIcon = isNight
-        ? Icons.nights_stay_rounded
-        : Icons.wb_sunny_rounded;
-    final weatherLabel = isNight ? 'Clear Night' : 'Partly Sunny';
-    final temp = isNight ? '26' : '32';
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF2F4F7),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFFE0E4EA), width: 1),
+  Widget _buildCircuitPlanning() {
+    const circuits = [
+      (
+        name: 'Sun and Beach Leisure',
+        icon: Icons.beach_access_rounded,
+        background: Color(0xFFFFE9BC),
+        foreground: Color(0xFF805125),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          // Left side: date, time, location
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      (
+        name: 'Central Adventure',
+        icon: Icons.terrain_rounded,
+        background: Color(0xFFD7E5FF),
+        foreground: Color(0xFF294A98),
+      ),
+      (
+        name: 'North Eco Park',
+        icon: Icons.park_rounded,
+        background: Color(0xFFCFEBD8),
+        foreground: Color(0xFF245C46),
+      ),
+      (
+        name: 'South Gardens',
+        icon: Icons.local_florist_rounded,
+        background: Color(0xFFF7DAE9),
+        foreground: Color(0xFF853D5D),
+      ),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _homeHeading('Circuit Planning'),
+        const SizedBox(height: 5),
+        const Text(
+          'Tourism circuits published by Samal Turismo',
+          style: TextStyle(color: _P.inkSoft, fontSize: 13),
+        ),
+        const SizedBox(height: 14),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            const gap = 12.0;
+            final columns = switch (constraints.maxWidth) {
+              >= 860 => 4,
+              >= 350 => 2,
+              _ => 1,
+            };
+            final cardWidth =
+                (constraints.maxWidth - gap * (columns - 1)) / columns;
+            return Wrap(
+              spacing: gap,
+              runSpacing: gap,
               children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.calendar_today_rounded,
-                      color: _P.deepNavy.withValues(alpha: 0.5),
-                      size: 13,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      '$dayName, $dateStr',
-                      style: TextStyle(
-                        color: _P.deepNavy.withValues(alpha: 0.6),
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  timeStr,
-                  style: const TextStyle(
-                    color: _P.deepNavy,
-                    fontSize: 28,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.5,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Icon(
-                      Icons.location_on_rounded,
-                      color: _P.blue,
-                      size: 13,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      'Samal Island, Davao',
-                      style: TextStyle(
-                        color: _P.deepNavy.withValues(alpha: 0.5),
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          // Right side: weather
-          Column(
-            children: [
-              Icon(
-                weatherIcon,
-                color: isNight ? _P.deepNavy : const Color(0xFFFFA726),
-                size: 36,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '$temp\u00B0C',
-                style: const TextStyle(
-                  color: _P.deepNavy,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                weatherLabel,
-                style: TextStyle(
-                  color: _P.deepNavy.withValues(alpha: 0.5),
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ═══════════════════════════════════════════════════════════════════
-  //  HELPERS
-  // ═══════════════════════════════════════════════════════════════════
-
-  Widget _sectionHeader(String title, String action, {VoidCallback? onTap}) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(
-          title,
-          style: const TextStyle(
-            color: _P.deepNavy,
-            fontSize: 18,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.2,
-          ),
-        ),
-        if (action.isNotEmpty)
-          GestureDetector(
-            onTap: onTap,
-            child: Text(
-              action,
-              style: const TextStyle(
-                color: _P.blue,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _sectionHeaderWithIcon(
-    String title,
-    IconData icon,
-    Color iconColor,
-    String action, {
-    VoidCallback? onTap,
-  }) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Row(
-          children: [
-            Text(
-              title,
-              style: const TextStyle(
-                color: _P.deepNavy,
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.2,
-              ),
-            ),
-            const SizedBox(width: 6),
-            Icon(icon, color: iconColor, size: 20),
-          ],
-        ),
-        if (action.isNotEmpty)
-          GestureDetector(
-            onTap: onTap,
-            child: Text(
-              action,
-              style: const TextStyle(
-                color: _P.blue,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _packageCard(
-    String title,
-    String subtitle,
-    String price,
-    String imageUrl,
-  ) {
-    return GestureDetector(
-      onTap: () => _showPackageDetailSheet(title),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(24),
-          boxShadow: [
-            BoxShadow(
-              color: _P.deepNavy.withValues(alpha: 0.05),
-              blurRadius: 16,
-              offset: const Offset(0, 8),
-            ),
-          ],
-        ),
-        child: Row(
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(18),
-              child: Image.network(
-                imageUrl,
-                width: 64,
-                height: 64,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => Container(
-                  width: 64,
-                  height: 64,
-                  color: _P.iceBlue,
-                  child: const Icon(Icons.image_rounded, color: _P.inkSoft),
-                ),
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      color: _P.deepNavy,
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    subtitle,
-                    style: const TextStyle(
-                      color: _P.inkSoft,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    price,
-                    style: const TextStyle(
-                      color: _P.navy,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            GestureDetector(
-              onTap: () => Navigator.of(context).pushReplacementNamed(
-                '/plan',
-                arguments: {'package': title},
-              ),
-              child: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: const BoxDecoration(
-                  color: _P.iceBlue,
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.arrow_forward_rounded,
-                  color: _P.deepNavy,
-                  size: 18,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ═══════════════════════════════════════════════════════════════════
-  //  PACKAGE DETAIL SHEET — itinerary preview with resort photos
-  // ═══════════════════════════════════════════════════════════════════
-
-  void _showPackageDetailSheet(String title) {
-    // ── Package data ──
-    String distance;
-    String totalTime;
-    int stopsCount;
-    final Map<String, List<Map<String, String>>> days = {};
-
-    if (title.contains('Island Hopping')) {
-      distance = '24.5 km';
-      totalTime = '8.5 hrs';
-      stopsCount = 4;
-      days['Day 1'] = [
-        {'name': 'Kaputian Beach', 'location': 'South Samal', 'time': '9:00 AM', 'duration': '2.5h', 'image': 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=300&q=80', 'transit': '12.8 km · 25 min'},
-        {'name': 'Talikud Island', 'location': 'Kaputian District', 'time': '12:00 PM', 'duration': '3.0h', 'image': 'https://images.unsplash.com/photo-1505118380757-91f5f5632de0?auto=format&fit=crop&w=300&q=80'},
-      ];
-      days['Day 2'] = [
-        {'name': 'Vanishing Island', 'location': 'Babak District', 'time': '10:00 AM', 'duration': '3.0h', 'image': 'https://images.unsplash.com/photo-1473116763269-255448993f66?auto=format&fit=crop&w=300&q=80'},
-      ];
-      days['Day 3'] = [
-        {'name': 'Pearl Farm Resort', 'location': 'Kaputian, Samal', 'time': '11:00 AM', 'duration': '4.0h', 'image': 'https://images.unsplash.com/photo-1544735716-392fe2489ffa?auto=format&fit=crop&w=300&q=80'},
-      ];
-    } else if (title.contains('Forest Trek')) {
-      distance = '18.2 km';
-      totalTime = '5.5 hrs';
-      stopsCount = 3;
-      days['Day 1'] = [
-        {'name': 'Hagimit Falls', 'location': 'Penaplata, Samal', 'time': '8:30 AM', 'duration': '2.0h', 'image': 'https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?auto=format&fit=crop&w=300&q=80', 'transit': '4.5 km · 12 min'},
-        {'name': 'Maxima Aquafun', 'location': 'Penaplata, Samal', 'time': '10:42 AM', 'duration': '2.0h', 'image': 'https://images.unsplash.com/photo-1538964173425-93884d739596?auto=format&fit=crop&w=300&q=80', 'transit': '13.7 km · 28 min'},
-        {'name': 'Ligid Island Cave', 'location': 'Penaplata, Samal', 'time': '1:30 PM', 'duration': '1.5h', 'image': 'https://images.unsplash.com/photo-1510414842594-a61c69b5ae57?auto=format&fit=crop&w=300&q=80'},
-      ];
-    } else {
-      distance = '11.3 km';
-      totalTime = '4.0 hrs';
-      stopsCount = 2;
-      days['Day 1'] = [
-        {'name': 'Mt. Puting Bato', 'location': 'Bali-Bali, Samal', 'time': '3:00 PM', 'duration': '2.5h', 'image': 'https://images.unsplash.com/photo-1454496522488-7a8e488e8606?auto=format&fit=crop&w=300&q=80', 'transit': '5.1 km · 14 min'},
-        {'name': 'Bali-Bali View Deck', 'location': 'Penaplata, Samal', 'time': '5:45 PM', 'duration': '1.5h', 'image': 'https://images.unsplash.com/photo-1506929562872-bb421503ef21?auto=format&fit=crop&w=300&q=80'},
-      ];
-    }
-
-    final now = DateTime.now();
-    final dateStr = '${_monthName(now.month)} ${now.day}, ${now.year}';
-
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (_) => Container(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.82,
-        ),
-        decoration: const BoxDecoration(
-          color: _P.white,
-          borderRadius: BorderRadius.only(
-            topLeft: Radius.circular(28),
-            topRight: Radius.circular(28),
-          ),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 12),
-            Container(
-              width: 36, height: 4,
-              decoration: BoxDecoration(
-                color: Colors.grey.shade300,
-                borderRadius: BorderRadius.circular(50),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.only(left: 20, right: 20, bottom: 24, top: 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // ── Header card ──
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(20),
+                for (final circuit in circuits)
+                  _HomeHover(
+                    radius: 22,
+                    child: Container(
+                      width: cardWidth,
+                      constraints: const BoxConstraints(minHeight: 126),
+                      clipBehavior: Clip.antiAlias,
                       decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [_P.deepNavy, _P.navy],
+                        gradient: LinearGradient(
                           begin: Alignment.topLeft,
                           end: Alignment.bottomRight,
+                          colors: [Colors.white, circuit.background],
+                        ),
+                        border: Border.all(
+                          color: circuit.foreground.withValues(alpha: 0.16),
                         ),
                         borderRadius: BorderRadius.circular(22),
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      child: Stack(
                         children: [
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.12),
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 20),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('Optimized by MOGA',
-                                        style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 11, fontWeight: FontWeight.w600)),
-                                    const SizedBox(height: 2),
-                                    Text(dateStr,
-                                        style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800)),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 20),
-                          Row(
-                            children: [
-                              _statColumn(Icons.straighten_rounded, distance, 'Distance'),
-                              Container(width: 1, height: 36, color: Colors.white.withValues(alpha: 0.15)),
-                              _statColumn(Icons.schedule_rounded, totalTime, 'Total time'),
-                              Container(width: 1, height: 36, color: Colors.white.withValues(alpha: 0.15)),
-                              _statColumn(Icons.location_on_rounded, '$stopsCount', 'Stops'),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-
-                    // ── Route order header ──
-                    Row(
-                      children: [
-                        Container(width: 4, height: 22, decoration: BoxDecoration(color: _P.blue, borderRadius: BorderRadius.circular(50))),
-                        const SizedBox(width: 10),
-                        const Text('Route order', style: TextStyle(color: _P.deepNavy, fontSize: 17, fontWeight: FontWeight.w800)),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    const Padding(
-                      padding: EdgeInsets.only(left: 14),
-                      child: Text('Stop-by-stop, in the order MOGA recommends.',
-                          style: TextStyle(color: _P.inkSoft, fontSize: 12, fontWeight: FontWeight.w500)),
-                    ),
-                    const SizedBox(height: 20),
-
-                    // ── Day-grouped timeline ──
-                    ...days.entries.expand((dayEntry) {
-                      final dayLabel = dayEntry.key;
-                      final stops = dayEntry.value;
-                      return [
-                        if (days.length > 1) ...[
-                          Container(
-                            margin: const EdgeInsets.only(bottom: 14),
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: _P.iceBlue,
-                              borderRadius: BorderRadius.circular(50),
+                          Positioned(
+                            right: -10,
+                            bottom: -16,
+                            child: Icon(
+                              circuit.icon,
+                              color: circuit.foreground.withValues(alpha: 0.10),
+                              size: 92,
                             ),
-                            child: Text(dayLabel,
-                                style: const TextStyle(color: _P.deepNavy, fontSize: 12, fontWeight: FontWeight.w800)),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.85),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(9),
+                                    child: Icon(
+                                      circuit.icon,
+                                      color: circuit.foreground,
+                                      size: 21,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 13),
+                                Text(
+                                  circuit.name,
+                                  style: TextStyle(
+                                    color: circuit.foreground,
+                                    fontSize: 17,
+                                    height: 1.16,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ],
-                        ...stops.asMap().entries.map((e) {
-                          final idx = e.key;
-                          final stop = e.value;
-                          final isLast = idx == stops.length - 1;
-                          final transit = stop['transit'];
-                          return _buildTimelineStop(stop, isLast && (dayEntry.key == days.keys.last), transit);
-                        }),
-                      ];
-                    }),
-
-                    const SizedBox(height: 24),
-
-                    // ── Action button ──
-                    GestureDetector(
-                      onTap: () {
-                        Navigator.pop(context);
-                        Navigator.of(context).pushReplacementNamed(
-                          '/plan',
-                          arguments: {'package': title},
-                        );
-                      },
-                      child: Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(colors: [_P.blue, Color(0xFF1E88E5)]),
-                          borderRadius: BorderRadius.circular(50),
-                          boxShadow: [
-                            BoxShadow(color: _P.blue.withValues(alpha: 0.3), blurRadius: 16, offset: const Offset(0, 6)),
-                          ],
-                        ),
-                        child: const Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.route_rounded, color: Colors.white, size: 20),
-                            SizedBox(width: 10),
-                            Text('Open in Planner',
-                                style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w800)),
-                            SizedBox(width: 6),
-                            Icon(Icons.arrow_forward_rounded, color: Colors.white, size: 18),
-                          ],
-                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  String _monthName(int m) {
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return months[m - 1];
-  }
-
-  Widget _statColumn(IconData icon, String value, String label) {
-    return Expanded(
-      child: Column(
-        children: [
-          Icon(icon, color: Colors.white.withValues(alpha: 0.6), size: 18),
-          const SizedBox(height: 6),
-          Text(value, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 2),
-          Text(label, style: TextStyle(color: Colors.white.withValues(alpha: 0.55), fontSize: 11, fontWeight: FontWeight.w600)),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTimelineStop(Map<String, String> stop, bool isLastStop, String? transit) {
-    return Column(
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Left: photo + timeline line
-            Column(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(50),
-                  child: Image.network(
-                    stop['image'] ?? '',
-                    width: 42,
-                    height: 42,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => CircleAvatar(
-                      radius: 21,
-                      backgroundColor: _P.iceBlue,
-                      child: const Icon(Icons.image_rounded, color: _P.blue, size: 18),
-                    ),
-                  ),
-                ),
-                if (!isLastStop)
-                  Container(
-                    width: 3,
-                    height: transit != null ? 44 : 16,
-                    margin: const EdgeInsets.symmetric(vertical: 4),
-                    decoration: BoxDecoration(
-                      color: _P.iceBlue,
-                      borderRadius: BorderRadius.circular(50),
                     ),
                   ),
               ],
-            ),
-            const SizedBox(width: 14),
-            // Right: info card
-            Expanded(
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: _P.iceBlue.withValues(alpha: 0.45),
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(stop['name'] ?? '',
-                              style: const TextStyle(color: _P.deepNavy, fontSize: 14, fontWeight: FontWeight.w800)),
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              const Icon(Icons.location_on_rounded, color: _P.navy, size: 12),
-                              const SizedBox(width: 3),
-                              Flexible(
-                                child: Text(stop['location'] ?? '',
-                                    style: const TextStyle(color: _P.inkSoft, fontSize: 11.5, fontWeight: FontWeight.w500),
-                                    overflow: TextOverflow.ellipsis),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(50),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.access_time_rounded, color: _P.blue, size: 13),
-                          const SizedBox(width: 4),
-                          Text(stop['duration'] ?? '',
-                              style: const TextStyle(color: _P.deepNavy, fontSize: 11, fontWeight: FontWeight.w800)),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
+            );
+          },
         ),
-        // Transit row
-        if (transit != null) ...[
-          Padding(
-            padding: const EdgeInsets.only(left: 56),
-            child: Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(50),
-                border: Border.all(color: _P.iceBlue, width: 1.2),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.directions_car_rounded, color: _P.blue, size: 13),
-                  const SizedBox(width: 6),
-                  Text(transit,
-                      style: const TextStyle(color: _P.inkSoft, fontSize: 11, fontWeight: FontWeight.w600)),
-                ],
-              ),
+        const SizedBox(height: 6),
+        Align(
+          alignment: Alignment.center,
+          child: _HomeHover(
+            radius: 24,
+            child: TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: _P.blue),
+              onPressed: _openOfficialCircuits,
+              icon: const Icon(Icons.open_in_new_rounded, size: 17),
+              label: const Text('View official tourism listing'),
             ),
           ),
-        ],
-        if (!isLastStop && transit == null) const SizedBox(height: 8),
+        ),
       ],
     );
   }
+
+  Future<void> _openOfficialCircuits() async {
+    final uri = Uri.https('turismo.samalcity.gov.ph', '/');
+    if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Open Samal Turismo at $uri')),
+    );
+  }
+
 
   // ignore: unused_element
   IconData _getCategoryIcon(String category) {
@@ -2477,12 +2056,6 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  String _getGreeting() {
-    final hour = DateTime.now().hour;
-    if (hour < 12) return 'Good Morning';
-    if (hour < 17) return 'Good Afternoon';
-    return 'Good Evening';
-  }
 }
 
 // ═════════════════════════════════════════════════════════════════════
@@ -2650,7 +2223,13 @@ class NotificationsPage extends StatelessWidget {
 // ═════════════════════════════════════════════════════════════════════
 class PlaceDetailsPage extends StatefulWidget {
   final Place place;
-  const PlaceDetailsPage({super.key, required this.place});
+  const PlaceDetailsPage({
+    super.key,
+    required this.place,
+    this.onToggleFavorite,
+  });
+
+  final Future<bool> Function(Place)? onToggleFavorite;
 
   @override
   State<PlaceDetailsPage> createState() => _PlaceDetailsPageState();
@@ -2673,7 +2252,7 @@ class _PlaceDetailsPageState extends State<PlaceDetailsPage> {
                 // Top Hero Image (Stack)
                 Stack(
                   children: [
-                    Image.network(
+                    DestinationPhoto(
                       place.imageUrl,
                       width: double.infinity,
                       height: 350,
@@ -2716,10 +2295,12 @@ class _PlaceDetailsPageState extends State<PlaceDetailsPage> {
                       top: 40,
                       right: 16,
                       child: GestureDetector(
-                        onTap: () {
-                          setState(() {
-                            place.isLiked = !place.isLiked;
-                          });
+                        onTap: () async {
+                          final toggle = widget.onToggleFavorite;
+                          final liked = toggle == null
+                              ? !place.isLiked
+                              : await toggle(place);
+                          if (mounted) setState(() => place.isLiked = liked);
                         },
                         child: Container(
                           padding: const EdgeInsets.all(8),
@@ -2849,7 +2430,7 @@ class _PlaceDetailsPageState extends State<PlaceDetailsPage> {
                                     minScale: 0.5,
                                     maxScale: 4,
                                     child: Center(
-                                      child: Image.network(
+                                      child: DestinationPhoto(
                                         allUrls[index],
                                         fit: BoxFit.contain,
                                       ),
@@ -2877,7 +2458,7 @@ class _PlaceDetailsPageState extends State<PlaceDetailsPage> {
                         },
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(16),
-                          child: Image.network(
+                          child: DestinationPhoto(
                             url,
                             width: 100,
                             height: 100,

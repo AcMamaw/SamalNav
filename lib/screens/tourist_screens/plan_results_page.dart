@@ -3,6 +3,8 @@ import 'package:latlong2/latlong.dart';
 import '../../theme/palette.dart';
 import '../../algorithms/moga_engine.dart';
 import '../../models/itinerary_draft.dart';
+import '../../models/tour_navigation.dart';
+import '../../models/samal_destination_pins.dart';
 import '../../state/app_state.dart';
 import '../../services/routing_service.dart';
 
@@ -523,65 +525,81 @@ class _PlanResultsPageState extends State<PlanResultsPage> with SingleTickerProv
   }
 
   // ── View Map Button ─────────────────────────────────────────────
+  Iterable<TourStop> _stopsFor(List<int> order) sync* {
+    for (final index in order) {
+      if (index >= 0 && index < widget.destinations.length) {
+        final destination = widget.destinations[index];
+        yield (
+          point: LatLng(destination.lat, destination.lng),
+          name: destination.name,
+        );
+      }
+    }
+  }
+
   Widget _buildViewMapButton(BuildContext context) {
     return _Tappable(
-      onTap: () {
-        final List<LatLng> waypoints = [];
-        final List<String> waypointNames = [];
-        double totalDist = 0.0;
-        double totalDur = 0.0;
+      onTap: () async {
+        final routeDays = <TourDay>[
+          if (widget.dayResult case final day?)
+            TourDay(1, _stopsFor(day.stopOrder))
+          else
+            for (final day in widget.itineraryResult!.days)
+              TourDay(day.dayNumber, _stopsFor(day.stopOrder)),
+        ].where((day) => day.stops.isNotEmpty).toList();
 
-        if (widget.dayResult != null) {
-          for (final idx in widget.dayResult!.stopOrder) {
-            if (idx >= 0 && idx < widget.destinations.length) {
-              final d = widget.destinations[idx];
-              waypoints.add(LatLng(d.lat, d.lng));
-              waypointNames.add(d.name);
-            }
-          }
-          totalDist = widget.dayResult!.totalDistanceKm;
-          totalDur = widget.dayResult!.totalTimeHours * 60;
-        } else if (widget.itineraryResult != null) {
-          for (final day in widget.itineraryResult!.days) {
-            for (final idx in day.stopOrder) {
-              if (idx >= 0 && idx < widget.destinations.length) {
-                final d = widget.destinations[idx];
-                final pt = LatLng(d.lat, d.lng);
-                if (!waypoints.contains(pt)) {
-                  waypoints.add(pt);
-                  waypointNames.add(d.name);
-                }
-              }
-            }
-          }
-          totalDist = widget.itineraryResult!.totalDistanceKm;
-          totalDur = widget.itineraryResult!.days.fold(0.0, (s, d) => s + d.timeHours) * 60;
-        }
-
-        if (waypoints.isNotEmpty) {
-          AppState.setActiveRoute(
-            polyline: waypoints,
-            waypoints: waypoints,
-            waypointNames: waypointNames,
-            distanceKm: totalDist,
-            durationMinutes: totalDur,
+        if (routeDays.isEmpty) return;
+        bool canRoute(TourStop stop) =>
+            !hasKnownUnverifiedSamalPin(stop.name) &&
+            PortLocations.isRoutableDestination(stop.point);
+        final invalidStops = {
+          for (final day in routeDays)
+            for (final stop in day.stops)
+              if (!canRoute(stop)) stop.name,
+        };
+        final navigableDays = routeDays
+            .map((day) => TourDay(day.number, day.stops.where(canRoute)))
+            .where((day) => day.stops.isNotEmpty)
+            .toList();
+        if (invalidStops.isNotEmpty) {
+          final proceed = await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              backgroundColor: Colors.white,
+              titleTextStyle: const TextStyle(fontSize: 24, color: Colors.black),
+              contentTextStyle: const TextStyle(fontSize: 14, color: Colors.black),
+              title: const Text('Some stops need a map pin or boat access'),
+              content: SingleChildScrollView(
+                child: Text(
+                  '${invalidStops.join('\n')}\n\n'
+                  'These stops will stay in your itinerary. '
+                  'You can open directions for the other stops.',
+                ),
+              ),
+              actions: [
+                TextButton(
+                  style: TextButton.styleFrom(foregroundColor: Colors.black),
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: const Text('Back to itinerary'),
+                ),
+                if (navigableDays.isNotEmpty)
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      foregroundColor: Colors.black,
+                      backgroundColor: const Color(0xFFDCEBFF),
+                    ),
+                    onPressed: () => Navigator.pop(dialogContext, true),
+                    child: const Text('Open available directions'),
+                  ),
+              ],
+            ),
           );
-
-          RoutingService.getRoute(
-            waypoints: waypoints,
-            waypointNames: waypointNames,
-          ).then((routeData) {
-            if (routeData != null && routeData.points.isNotEmpty) {
-              AppState.setActiveRoute(
-                polyline: routeData.points,
-                waypoints: waypoints,
-                waypointNames: waypointNames,
-                distanceKm: routeData.distanceKm,
-                durationMinutes: routeData.durationMinutes,
-              );
-            }
-          }).catchError((_) {});
+          if (proceed != true || !context.mounted) return;
         }
+        AppState.startTour(TourNavigation(
+          startDate: widget.tripStartDate,
+          days: navigableDays,
+        ));
 
         Navigator.of(context).pushReplacementNamed('/map', arguments: {'isTabSwitch': true});
       },

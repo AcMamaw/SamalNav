@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:samal_nav/config/supabase_config.dart';
 import 'package:samal_nav/models/destination_record.dart';
 import 'package:samal_nav/screens/tourist_screens/favorite_page.dart'
     show FavoriteItem;
@@ -14,6 +15,48 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 const _categoryId = 'f70e425a-2af5-4f3f-8c31-ec8dbe4c0b89';
 
 void main() {
+  group('DestinationRecord photos', () {
+    test('resolves public storage paths while retaining external URLs', () {
+      final destination = DestinationRecord.fromJson({
+        ..._destinationJson(),
+        'image_url': ' photos/Samal/cover photo.jpg ',
+        'image_urls': [
+          '/storage/v1/object/public/photos/Samal/cover%20photo.jpg',
+          'https://example.com/gallery.jpg?width=500',
+        ],
+      });
+
+      expect(
+        destination.primaryImageUrl,
+        Uri.parse(SupabaseConfig.url)
+            .resolve('/storage/v1/object/public/photos/Samal/cover%20photo.jpg')
+            .toString(),
+      );
+      expect(destination.galleryUrls, [
+        'https://example.com/gallery.jpg?width=500',
+      ]);
+      expect(Place.fromRecord(destination).imageUrl, destination.primaryImageUrl);
+      expect(
+        MapPlace.fromRecord(destination).imageUrl,
+        destination.primaryImageUrl,
+      );
+    });
+
+    test('uses a gallery photo when the cover and image list are empty', () {
+      final destination = DestinationRecord.fromJson({
+        ..._destinationJson(),
+        'image_url': ' ',
+        'destination_gallery': [
+          {'image_url': 'https://example.com/cover.jpg'},
+          {'image_url': 'https://example.com/gallery.jpg'},
+        ],
+      });
+
+      expect(destination.primaryImageUrl, 'https://example.com/cover.jpg');
+      expect(destination.galleryUrls, ['https://example.com/gallery.jpg']);
+    });
+  });
+
   group('DestinationRecord rating data', () {
     test('preserves a valid verified rating and available provenance', () {
       final destination = DestinationRecord.fromJson({

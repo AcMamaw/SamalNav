@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'services/offline_cache_service.dart';
+import 'services/samal_coastline.dart';
 import 'config/routes.dart';
 import 'config/supabase_config.dart';
 import 'screens/auth_screens/mainlanding.dart';
@@ -11,16 +12,23 @@ import 'services/establishment_dashboard.dart';
 import 'screens/admin_screens/administrator_dashboard.dart';
 import 'screens/admin_screens/super_admin_dashboard.dart';
 import 'widgets/main_navigation.dart';
+import 'state/app_state.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   await OfflineCacheService.initialize();
+  await SamalCoastline.load();
 
   await Supabase.initialize(
     url: SupabaseConfig.url,
     anonKey: SupabaseConfig.anonKey, // ignore: deprecated_member_use
   );
+  final auth = Supabase.instance.client.auth;
+  await AppState.initializeTourStorage(auth.currentUser?.id);
+  auth.onAuthStateChange.listen((event) {
+    AppState.restoreTourFor(event.session?.user.id);
+  });
 
   runApp(const SamalNavApp());
 }

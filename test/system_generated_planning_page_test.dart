@@ -32,12 +32,19 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 100));
 
+    expect(find.text('Day Escape'), findsOneWidget);
+    expect(find.text('Itinerary Escape'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Next →'));
+    await tester.tap(find.text('Next →'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
     expect(
       find.byKey(const Key('open_system_generated_planning')),
       findsOneWidget,
     );
-    expect(find.text('Day Escape'), findsOneWidget);
-    expect(find.text('Itinerary Escape'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('open_system_generated_planning')));
     await tester.tap(find.byKey(const Key('open_system_generated_planning')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));

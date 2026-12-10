@@ -1,311 +1,234 @@
 import 'dart:ui';
+
 import 'package:flutter/material.dart';
 
-class MainLandingPage extends StatefulWidget {
-  const MainLandingPage({super.key});
+import '../../config/routes.dart';
 
-  @override
-  State<MainLandingPage> createState() => _MainLandingPageState();
-}
-
-class _MainLandingPageState extends State<MainLandingPage>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _animController;
-  late Animation<double> _fadeIn;
-  late Animation<Offset> _slideUp;
-
-  @override
-  void initState() {
-    super.initState();
-    _animController = AnimationController(
-      duration: const Duration(milliseconds: 1400),
-      vsync: this,
-    );
-    _fadeIn = CurvedAnimation(
-      parent: _animController,
-      curve: const Interval(0.2, 1.0, curve: Curves.easeIn),
-    );
-    _slideUp = Tween<Offset>(
-      begin: const Offset(0, 0.25),
-      end: Offset.zero,
-    ).animate(CurvedAnimation(
-      parent: _animController,
-      curve: const Interval(0.2, 1.0, curve: Curves.easeOut),
-    ));
-    _animController.forward();
-  }
-
-  @override
-  void dispose() {
-    _animController.dispose();
-    super.dispose();
-  }
+class _LandingLogo extends StatelessWidget {
+  const _LandingLogo();
 
   @override
   Widget build(BuildContext context) {
-    final screenHeight = MediaQuery.of(context).size.height;
+    const canvasSize = 184.0;
+    // Frame the lockup inside the original image's transparent margins.
+    return Semantics(
+      label: 'Samal Nav',
+      image: true,
+      child: SizedBox(
+        width: 94,
+        height: 108,
+        child: Stack(
+          children: [
+            Positioned(
+              top: -43,
+              left: -45,
+              width: canvasSize,
+              height: canvasSize,
+              child: Image.asset(
+                'assets/images/landing_samal_logo.png',
+                excludeFromSemantics: true,
+                cacheWidth: 600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
+class MainLandingPage extends StatelessWidget {
+  const MainLandingPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF061020),
       body: SingleChildScrollView(
         child: Column(
           children: [
-            // ── Section 1: Hero (100vh) ──────────────────────────────
-            SizedBox(
-              height: screenHeight,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-          // ── Full-bleed background image ─────────────────────────────
-          Image.network(
-            'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=800&q=80',
-            fit: BoxFit.cover,
-            loadingBuilder: (context, child, loadingProgress) {
-              if (loadingProgress == null) return child;
-              return Container(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [Color(0xFF0D3B6E), Color(0xFF1A7C6E)],
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                  ),
-                ),
-              );
-            },
-            errorBuilder: (context, error, stackTrace) => Container(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    Color(0xFF0D3B6E),
-                    Color(0xFF1B6CA8),
-                    Color(0xFF1A7C6E)
-                  ],
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                ),
-              ),
-            ),
-          ),
-
-          // ── Dark gradient overlay ───────────────────────────────────
-          Container(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  Colors.transparent,
-                  Color(0x331A1A2E),
-                  Color(0xBB0D1B2A),
-                  Color(0xF0061020),
-                ],
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                stops: [0.0, 0.3, 0.6, 1.0],
-              ),
-            ),
-          ),
-
-          // ── TOP BAR: fixed at the very top ──────────────────────────
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 22, vertical: 14),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    // Logo
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(7),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.3),
-                                width: 1),
-                          ),
-                          child: const Icon(Icons.navigation_rounded,
-                              color: Colors.white, size: 20),
-                        ),
-                        const SizedBox(width: 10),
-                        const Text(
-                          'SamalNav',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 1.5,
-                          ),
-                        ),
-                      ],
-                    ),
-
-                    // User icon → Login
-                    GestureDetector(
-                      onTap: () =>
-                          Navigator.pushNamed(context, '/login'),
-                      child: Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.18),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.4),
-                              width: 1.5),
-                        ),
-                        child: const Icon(Icons.person_rounded,
-                            color: Colors.white, size: 24),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-
-          // ── BOTTOM CONTENT: hero text + buttons ─────────────────────
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: SafeArea(
-              top: false,
-              child: FadeTransition(
-                opacity: _fadeIn,
-                child: SlideTransition(
-                  position: _slideUp,
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 600),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(28, 0, 28, 40),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            // Hero text
-                        const Text(
-                          'Explore\nSamal\nIsland',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 52,
-                            fontWeight: FontWeight.w900,
-                            height: 1.05,
-                            letterSpacing: 0.5,
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-
-                        // Subtitle
-                        const Text(
-                          'Life is all about the journey —\ndiscover your paradise here.',
-                          style: TextStyle(
-                            color: Colors.white70,
-                            fontSize: 15,
-                            height: 1.6,
-                          ),
-                        ),
-                        const SizedBox(height: 36),
-
-                        // Get Started button
-                        SizedBox(
-                          width: double.infinity,
-                          child: ElevatedButton(
-                            onPressed: () {
-                              Navigator.pushNamed(context, '/home');
-                            },
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              foregroundColor: const Color(0xFF0D3B6E),
-                              padding:
-                                  const EdgeInsets.symmetric(vertical: 18),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(50),
-                              ),
-                              elevation: 10,
-                              shadowColor: Colors.black45,
-                            ),
-                            child: const Text(
-                              'Get Started',
-                              style: TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.bold,
-                                letterSpacing: 0.5,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-
-                        // Login Account button
-                        SizedBox(
-                          width: double.infinity,
-                          child: OutlinedButton(
-                            onPressed: () =>
-                                Navigator.pushNamed(context, '/login'),
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: Colors.white,
-                              side: BorderSide(
-                                  color: Colors.white.withValues(alpha: 0.6),
-                                  width: 1.5),
-                              padding:
-                                  const EdgeInsets.symmetric(vertical: 18),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(50),
-                              ),
-                            ),
-                            child: const Text(
-                              'Login Account',
-                              style: TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.bold,
-                                letterSpacing: 0.5,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ), // Positioned
-          ],
-        ),
-      ),
-      
-      // ── Section 2: Connections / Features ─────────────────────
-      _buildConnectionsSection(),
-
-      // ── Section 3: About App ─────────────────────────────────
-      _buildAboutSection(),
-
-      // ── Section 4: Footer with Login/Register ──────────────────
-      _buildFooter(context),
+            _buildHero(context),
+            _buildConnectionsSection(context),
+            _buildAboutSection(),
+            SafeArea(top: false, child: _buildFooter(context)),
           ],
         ),
       ),
     );
   }
 
-  // ── Helpers for new sections ──────────────────────────────────────────
+  Widget _buildHero(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width < 380;
+    final short = MediaQuery.sizeOf(context).height < 650;
+    final horizontalPadding = compact ? 20.0 : 28.0;
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: MediaQuery.sizeOf(context).height),
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          Positioned.fill(
+            child: Image.asset(
+              'assets/images/landing_samal_golden_hour.png',
+              fit: BoxFit.cover,
+              alignment: const Alignment(-0.22, 0),
+              excludeFromSemantics: true,
+              errorBuilder: (_, _, _) =>
+                  const ColoredBox(color: Color(0xFF0D3B6E)),
+            ),
+          ),
+          const Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color(0x55061020),
+                    Color(0x180A1B2B),
+                    Color(0xA60D1B2A),
+                    Color(0xFF061020),
+                  ],
+                  stops: [0, 0.3, 0.6, 1],
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
+            child: IntrinsicHeight(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      horizontalPadding,
+                      14,
+                      horizontalPadding,
+                      12,
+                    ),
+                    child: Row(
+                      children: [
+                        const _LandingLogo(),
+                        const Spacer(),
+                        IconButton.filledTonal(
+                          tooltip: 'Sign in',
+                          style: IconButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            backgroundColor: Colors.white.withValues(
+                              alpha: 0.18,
+                            ),
+                          ),
+                          onPressed: () =>
+                              Navigator.pushNamed(context, AppRoutes.login),
+                          icon: const Icon(Icons.person_rounded),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Spacer(),
+                  Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 600),
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          horizontalPadding,
+                          16,
+                          horizontalPadding,
+                          short ? 20 : 36,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Semantics(
+                              header: true,
+                              child: Text(
+                                'Explore\nSamal\nIsland',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: compact || short ? 42 : 52,
+                                  fontWeight: FontWeight.w900,
+                                  height: 1.05,
+                                  letterSpacing: 0.5,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            const Text(
+                              'Life is all about the journey — discover your paradise here.',
+                              style: TextStyle(
+                                color: Colors.white70,
+                                fontSize: 15,
+                                height: 1.45,
+                              ),
+                            ),
+                            SizedBox(height: short ? 20 : 30),
+                            ElevatedButton(
+                              onPressed: () =>
+                                  Navigator.pushNamed(context, AppRoutes.home),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.white,
+                                foregroundColor: const Color(0xFF0D3B6E),
+                                minimumSize: const Size.fromHeight(52),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 13,
+                                  horizontal: 14,
+                                ),
+                                elevation: 5,
+                                shape: const StadiumBorder(),
+                                textStyle: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              child: const Text('Get Started'),
+                            ),
+                            const SizedBox(height: 10),
+                            OutlinedButton(
+                              onPressed: () =>
+                                  Navigator.pushNamed(context, AppRoutes.login),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                minimumSize: const Size.fromHeight(52),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 13,
+                                  horizontal: 14,
+                                ),
+                                side: const BorderSide(
+                                  color: Colors.white70,
+                                  width: 1.5,
+                                ),
+                                shape: const StadiumBorder(),
+                                textStyle: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              child: const Text('Login Account'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _buildAboutSection() {
     return Stack(
       children: [
         // Background Image
         Positioned.fill(
-          child: Image.network(
-            'https://images.unsplash.com/photo-1559128010-7c1ad6e1b6a5?w=800&q=80',
+          child: Image.asset(
+            'assets/images/landing_tropical_island.png',
             fit: BoxFit.cover,
+            alignment: const Alignment(0.15, 0),
+            excludeFromSemantics: true,
             errorBuilder: (context, error, stackTrace) =>
                 const ColoredBox(color: Color(0xFF0D1B2A)),
           ),
@@ -313,7 +236,7 @@ class _MainLandingPageState extends State<MainLandingPage>
         // Dark Overlay
         Positioned.fill(
           child: Container(
-            color: const Color(0xFF0D1B2A).withValues(alpha: 0.85),
+            color: const Color(0xFF0D1B2A).withValues(alpha: 0.76),
           ),
         ),
         // Content
@@ -344,11 +267,15 @@ class _MainLandingPageState extends State<MainLandingPage>
                 ),
               ),
               const SizedBox(height: 30),
-              
+
               // Developer Contacts
               const Text(
                 'Contact the Developers',
-                style: TextStyle(color: Colors.white54, fontSize: 14, fontWeight: FontWeight.bold),
+                style: TextStyle(
+                  color: Colors.white54,
+                  fontSize: 14,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
               const SizedBox(height: 16),
               Row(
@@ -356,7 +283,9 @@ class _MainLandingPageState extends State<MainLandingPage>
                 children: [
                   _socialIcon(Icons.facebook),
                   const SizedBox(width: 24),
-                  _socialIcon(Icons.camera_alt_outlined), // Placeholder for Instagram
+                  _socialIcon(
+                    Icons.camera_alt_outlined,
+                  ), // Placeholder for Instagram
                   const SizedBox(width: 24),
                   _socialIcon(Icons.email_rounded),
                 ],
@@ -371,7 +300,7 @@ class _MainLandingPageState extends State<MainLandingPage>
                   color: const Color(0xFF42A5F5),
                   borderRadius: BorderRadius.circular(2),
                 ),
-              )
+              ),
             ],
           ),
         ),
@@ -391,14 +320,26 @@ class _MainLandingPageState extends State<MainLandingPage>
     );
   }
 
-  Widget _buildConnectionsSection() {
+  Widget _buildConnectionsSection(BuildContext context) {
+    final viewport = MediaQuery.sizeOf(context).width;
+    final compact = viewport < 420;
+    final inset = compact ? 16.0 : 28.0;
+    final gap = compact ? 12.0 : 20.0;
+    final availableWidth = viewport - inset * 2;
+    final largeText = MediaQuery.textScalerOf(context).scale(16) > 24;
+    final cardWidth = largeText
+        ? availableWidth.clamp(0.0, 340.0).toDouble()
+        : ((availableWidth - gap) / 2).clamp(0.0, 165.0).toDouble();
+
     return Stack(
       children: [
         // Background Image
         Positioned.fill(
-          child: Image.network(
-            'https://images.unsplash.com/photo-1514933651103-005eec06c04b?w=800&q=80',
+          child: Image.asset(
+            'assets/images/landing_discovery_samal.png',
             fit: BoxFit.cover,
+            alignment: const Alignment(0.35, 0.1),
+            excludeFromSemantics: true,
             errorBuilder: (context, error, stackTrace) =>
                 const ColoredBox(color: Color(0xFF0D1B2A)),
           ),
@@ -409,8 +350,8 @@ class _MainLandingPageState extends State<MainLandingPage>
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 colors: [
-                  const Color(0xFF0D1B2A).withValues(alpha: 0.85),
-                  const Color(0xFF061020).withValues(alpha: 0.95),
+                  const Color(0xFF0D1B2A).withValues(alpha: 0.75),
+                  const Color(0xFF061020).withValues(alpha: 0.86),
                 ],
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
@@ -421,7 +362,10 @@ class _MainLandingPageState extends State<MainLandingPage>
         // Content
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 80),
+          padding: EdgeInsets.symmetric(
+            horizontal: inset,
+            vertical: compact ? 48 : 80,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
@@ -442,49 +386,58 @@ class _MainLandingPageState extends State<MainLandingPage>
                 style: TextStyle(color: Colors.white60, fontSize: 16),
               ),
               const SizedBox(height: 40),
-              
+
               // Grid of features
               Wrap(
                 alignment: WrapAlignment.center,
-                spacing: 20,
-                runSpacing: 20,
+                spacing: gap,
+                runSpacing: gap,
                 children: [
-              _featureCard(
-                Icons.directions_boat_rounded, 
-                'Ferry Schedules', 
-                'Real-time updates for barges and boats.'
-              ),
-              _featureCard(
-                Icons.hotel_rounded, 
-                'Resorts & Stays', 
-                'Discover the best places to relax on the island.'
-              ),
-              _featureCard(
-                Icons.map_rounded, 
-                'Tour Guides', 
-                'Connect with verified local island guides.'
-              ),
-              _featureCard(
-                Icons.restaurant_rounded, 
-                'Local Cuisine', 
-                'Discover top-rated restaurants and eateries.'
+                  _featureCard(
+                    cardWidth,
+                    Icons.directions_boat_rounded,
+                    'Ferry Schedules',
+                    'Real-time updates for barges and boats.',
+                  ),
+                  _featureCard(
+                    cardWidth,
+                    Icons.hotel_rounded,
+                    'Resorts & Stays',
+                    'Discover the best places to relax on the island.',
+                  ),
+                  _featureCard(
+                    cardWidth,
+                    Icons.map_rounded,
+                    'Tour Guides',
+                    'Connect with verified local island guides.',
+                  ),
+                  _featureCard(
+                    cardWidth,
+                    Icons.restaurant_rounded,
+                    'Local Cuisine',
+                    'Discover top-rated restaurants and eateries.',
+                  ),
+                ],
               ),
             ],
           ),
-        ],
-      ),
-    ),
+        ),
       ],
     );
   }
 
-  Widget _featureCard(IconData icon, String title, String subtitle) {
+  Widget _featureCard(
+    double width,
+    IconData icon,
+    String title,
+    String subtitle,
+  ) {
     return ClipRRect(
       borderRadius: BorderRadius.circular(24),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
         child: Container(
-          width: 165,
+          width: width,
           padding: const EdgeInsets.all(16),
           constraints: const BoxConstraints(minHeight: 220),
           decoration: BoxDecoration(
@@ -497,7 +450,10 @@ class _MainLandingPageState extends State<MainLandingPage>
               end: Alignment.bottomRight,
             ),
             borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.4), width: 1.5),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.4),
+              width: 1.5,
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -512,30 +468,47 @@ class _MainLandingPageState extends State<MainLandingPage>
                     decoration: BoxDecoration(
                       color: Colors.white.withValues(alpha: 0.1),
                       shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.2),
+                      ),
                     ),
                     child: Icon(icon, color: Colors.white, size: 24),
                   ),
-                  Icon(Icons.arrow_outward_rounded, color: Colors.white.withValues(alpha: 0.5), size: 18),
+                  Icon(
+                    Icons.arrow_outward_rounded,
+                    color: Colors.white.withValues(alpha: 0.5),
+                    size: 18,
+                  ),
                 ],
               ),
               const SizedBox(height: 16),
               // Text
               Text(
                 title,
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                ),
               ),
               const SizedBox(height: 6),
               Text(
                 subtitle,
-                style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 12, height: 1.3),
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.7),
+                  fontSize: 12,
+                  height: 1.3,
+                ),
               ),
               const SizedBox(height: 12),
               // Bottom pill
               Align(
                 alignment: Alignment.bottomRight,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.white.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(20),
@@ -543,13 +516,26 @@ class _MainLandingPageState extends State<MainLandingPage>
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Text('Explore', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+                      const Flexible(
+                        child: Text(
+                          'Explore',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
                       const SizedBox(width: 4),
-                      Icon(Icons.arrow_forward_ios_rounded, color: Colors.white.withValues(alpha: 0.8), size: 8),
+                      Icon(
+                        Icons.arrow_forward_ios_rounded,
+                        color: Colors.white.withValues(alpha: 0.8),
+                        size: 8,
+                      ),
                     ],
                   ),
                 ),
-              )
+              ),
             ],
           ),
         ),
@@ -570,79 +556,121 @@ class _MainLandingPageState extends State<MainLandingPage>
           child: Column(
             children: [
               const Text(
-            'Join the Community',
-            style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 12),
-          const Text(
-            'Create an account to save your favorite spots, book rides, and leave reviews.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: Colors.white60, fontSize: 14),
-          ),
-          const SizedBox(height: 30),
-          
-          // Login and Register Buttons in Footer
-          Row(
-            children: [
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: () => Navigator.pushNamed(context, '/login'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.transparent,
-                    foregroundColor: Colors.white,
-                    side: const BorderSide(color: Colors.white, width: 1.5),
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(50)),
-                  ),
-                  child: const Text('Log In', style: TextStyle(fontWeight: FontWeight.bold)),
+                'Join the Community',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 24,
+                  fontWeight: FontWeight.bold,
                 ),
               ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: () => Navigator.pushNamed(context, '/register'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: const Color(0xFF0D3B6E),
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(50)),
-                  ),
-                  child: const Text('Register', style: TextStyle(fontWeight: FontWeight.bold)),
-                ),
+              const SizedBox(height: 12),
+              const Text(
+                'Create an account to save your favorite spots and plan your trips.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white60, fontSize: 14),
               ),
-            ],
-          ),
+              const SizedBox(height: 30),
 
-          // ── NEW: Management / Staff sign-in link ────────────────────
-          const SizedBox(height: 20),
-          TextButton.icon(
-            onPressed: () => Navigator.pushNamed(context, '/management-login'),
-            icon: const Icon(Icons.storefront_rounded, size: 16, color: Colors.white54),
-            label: const Text(
-              'Establishment or Admin? Management Sign In',
-              style: TextStyle(color: Colors.white54, fontSize: 12.5, fontWeight: FontWeight.w600),
-            ),
-          ),
-
-          const SizedBox(height: 30),
-          Divider(color: Colors.white.withValues(alpha: 0.1)),
-          const SizedBox(height: 20),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
+              // Login and Register Buttons in Footer
               Row(
                 children: [
-                  const Icon(Icons.navigation_rounded, color: Colors.white54, size: 16),
-                  const SizedBox(width: 6),
-                  const Text('SamalNav', style: TextStyle(color: Colors.white54, fontWeight: FontWeight.bold)),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: () =>
+                          Navigator.pushNamed(context, AppRoutes.login),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.transparent,
+                        foregroundColor: Colors.white,
+                        side: const BorderSide(color: Colors.white, width: 1.5),
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(50),
+                        ),
+                      ),
+                      child: const Text(
+                        'Log In',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: () =>
+                          Navigator.pushNamed(context, AppRoutes.register),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: const Color(0xFF0D3B6E),
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(50),
+                        ),
+                      ),
+                      child: const Text(
+                        'Register',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
                 ],
               ),
-              const Text('© 2026 All Rights Reserved.', style: TextStyle(color: Colors.white38, fontSize: 12)),
+
+              // ── NEW: Management / Staff sign-in link ────────────────────
+              const SizedBox(height: 20),
+              TextButton.icon(
+                onPressed: () =>
+                    Navigator.pushNamed(context, AppRoutes.managementLogin),
+                icon: const Icon(
+                  Icons.storefront_rounded,
+                  size: 16,
+                  color: Colors.white54,
+                ),
+                label: const Text(
+                  'Establishment or Admin? Management Sign In',
+                  style: TextStyle(
+                    color: Colors.white54,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 30),
+              Divider(color: Colors.white.withValues(alpha: 0.1)),
+              const SizedBox(height: 20),
+              Wrap(
+                spacing: 18,
+                runSpacing: 8,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.navigation_rounded,
+                        color: Colors.white54,
+                        size: 16,
+                      ),
+                      const SizedBox(width: 6),
+                      const Text(
+                        'SamalNav',
+                        style: TextStyle(
+                          color: Colors.white54,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Text(
+                    '© 2026 All Rights Reserved.',
+                    style: TextStyle(color: Colors.white38, fontSize: 12),
+                  ),
+                ],
+              ),
             ],
           ),
-        ],
-      ),
-    ),
+        ),
       ),
     );
   }

@@ -440,7 +440,7 @@ class _ProfilePageState extends State<ProfilePage> {
   Widget _buildMainProfile() {
     return Padding(
       key: const ValueKey('main_profile'),
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 112),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -459,122 +459,53 @@ class _ProfilePageState extends State<ProfilePage> {
           // ── Hero card ────────────────────────────────────────────
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 24),
+            padding: const EdgeInsets.all(24),
             decoration: BoxDecoration(
               gradient: const LinearGradient(
-                colors: [_P.navy, _P.deepNavy],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
+                colors: [Colors.white, Color(0xFFE8F1FF), Color(0xFFEAF8F2)],
               ),
+              border: Border.all(color: const Color(0xFFDCE8F8)),
               borderRadius: BorderRadius.circular(28),
-              boxShadow: [
-                BoxShadow(
-                  color: _P.deepNavy.withValues(alpha: 0.3),
-                  blurRadius: 20,
-                  offset: const Offset(0, 10),
-                ),
-              ],
             ),
-            child: Stack(
+            child: Column(
               children: [
-                Positioned(
-                  top: -30,
-                  right: -30,
-                  child: Container(
-                    width: 120,
-                    height: 120,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.white.withValues(alpha: 0.05),
-                    ),
+                const CircleAvatar(
+                  radius: 40,
+                  backgroundColor: _P.iceBlue,
+                  foregroundColor: _P.blue,
+                  child: Icon(Icons.person_rounded, size: 42),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  _nameCtrl.text.isEmpty ? 'My account' : _nameCtrl.text,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    color: _P.deepNavy,
                   ),
                 ),
-                Positioned(
-                  bottom: -24,
-                  left: -16,
-                  child: Container(
-                    width: 80,
-                    height: 80,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.white.withValues(alpha: 0.04),
-                    ),
+                if (_emailCtrl.text.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    _emailCtrl.text,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: _P.inkSoft, fontSize: 14),
                   ),
-                ),
-                SizedBox(
-                  width: double.infinity,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Stack(
-                        children: [
-                          Container(
-                            width: 104,
-                            height: 104,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: _P.iceBlue,
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.85),
-                                width: 4,
-                              ),
-                            ),
-                            child: const Icon(
-                              Icons.person_rounded,
-                              size: 50,
-                              color: _P.skyBlue,
-                            ),
-                          ),
-                          Positioned(
-                            bottom: 0,
-                            right: 0,
-                            child: Container(
-                              padding: const EdgeInsets.all(7),
-                              decoration: BoxDecoration(
-                                color: _P.skyBlue,
-                                shape: BoxShape.circle,
-                                border: Border.all(color: _P.navy, width: 2.5),
-                              ),
-                              child: const Icon(
-                                Icons.camera_alt_rounded,
-                                size: 14,
-                                color: _P.deepNavy,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 18),
-                      Text(
-                        _nameCtrl.text.isNotEmpty
-                            ? _nameCtrl.text
-                            : 'Loading...',
-                        style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
-                          letterSpacing: -0.2,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        _emailCtrl.text.isNotEmpty ? _emailCtrl.text : '',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          color: Colors.white.withValues(alpha: 0.6),
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-                      _HoverButton(
-                        text: 'Edit Profile',
-                        icon: Icons.edit_rounded,
-                        defaultColor: _P.blue,
-                        hoverColor: _P.skyBlue,
-                        onTap: _toggleEdit,
-                      ),
-                    ],
+                ],
+                const SizedBox(height: 18),
+                FilledButton.icon(
+                  onPressed: _toggleEdit,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _P.blue,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(0, 46),
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
                   ),
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  label: const Text('Edit Profile'),
                 ),
               ],
             ),
@@ -592,31 +523,21 @@ class _ProfilePageState extends State<ProfilePage> {
             child: Container(
               padding: const EdgeInsets.all(18),
               decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [_P.navy, _P.deepNavy],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
+                color: Colors.white,
+                border: Border.all(color: const Color(0xFFDCE8F8)),
                 borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: _P.deepNavy.withValues(alpha: 0.25),
-                    blurRadius: 16,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
               ),
               child: Row(
                 children: [
                   Container(
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.15),
+                      color: _P.iceBlue,
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: const Icon(
                       Icons.history_rounded,
-                      color: Colors.white,
+                      color: _P.navy,
                       size: 22,
                     ),
                   ),
@@ -628,7 +549,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         Text(
                           'My Route History',
                           style: TextStyle(
-                            color: Colors.white,
+                            color: _P.navy,
                             fontSize: 15,
                             fontWeight: FontWeight.w800,
                           ),
@@ -637,7 +558,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         Text(
                           'View past itineraries & day tours',
                           style: TextStyle(
-                            color: Colors.white70,
+                            color: _P.inkSoft,
                             fontSize: 12,
                             fontWeight: FontWeight.w500,
                           ),
@@ -647,7 +568,7 @@ class _ProfilePageState extends State<ProfilePage> {
                   ),
                   const Icon(
                     Icons.arrow_forward_ios_rounded,
-                    color: Colors.white70,
+                    color: _P.inkSoft,
                     size: 16,
                   ),
                 ],
@@ -699,15 +620,17 @@ class _ProfilePageState extends State<ProfilePage> {
           // ── Log out ──────────────────────────────────────────────
           SizedBox(
             width: double.infinity,
-            child: _HoverButton(
-              text: 'Log out',
-              icon: Icons.logout_rounded,
-              defaultColor: Colors.transparent,
-              hoverColor: Colors.red.shade600,
-              textColor: Colors.red.shade600,
-              hoverTextColor: Colors.white,
-              borderColor: Colors.red.shade600,
-              onTap: _isSigningOut ? () {} : _signOut,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 52),
+                backgroundColor: const Color(0xFFFFF6F6),
+                foregroundColor: const Color(0xFFA8273A),
+                side: const BorderSide(color: Color(0xFFF2CCD4)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              ),
+              onPressed: _isSigningOut ? null : _signOut,
+              icon: const Icon(Icons.logout_rounded, size: 19),
+              label: const Text('Log out'),
             ),
           ),
         ],
@@ -721,7 +644,7 @@ class _ProfilePageState extends State<ProfilePage> {
   Widget _buildEditProfile() {
     return Padding(
       key: const ValueKey('edit_profile'),
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 112),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1362,7 +1285,7 @@ class _ProfilePageState extends State<ProfilePage> {
     }
 
     return Scaffold(
-      backgroundColor: Colors.grey.shade50,
+      backgroundColor: const Color(0xFFF6F8FB),
       body: SafeArea(
         child: SingleChildScrollView(
           child: Center(
@@ -1381,89 +1304,6 @@ class _ProfilePageState extends State<ProfilePage> {
 }
 
 // ── Hover Components ───────────────────────────────────────────────────
-
-class _HoverButton extends StatefulWidget {
-  final String text;
-  final IconData? icon;
-  final Color defaultColor;
-  final Color hoverColor;
-  final Color textColor;
-  final Color hoverTextColor;
-  final Color? borderColor;
-  final VoidCallback onTap;
-
-  const _HoverButton({
-    required this.text,
-    this.icon,
-    required this.defaultColor,
-    required this.hoverColor,
-    this.textColor = Colors.white,
-    this.hoverTextColor = Colors.white,
-    this.borderColor,
-    required this.onTap,
-  });
-
-  @override
-  State<_HoverButton> createState() => _HoverButtonState();
-}
-
-class _HoverButtonState extends State<_HoverButton> {
-  bool _isHovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _isHovered = true),
-      onExit: (_) => setState(() => _isHovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 14),
-          decoration: BoxDecoration(
-            color: _isHovered ? widget.hoverColor : widget.defaultColor,
-            borderRadius: BorderRadius.circular(50),
-            border: widget.borderColor != null
-                ? Border.all(color: widget.borderColor!, width: 1.5)
-                : null,
-            boxShadow: _isHovered && widget.defaultColor != Colors.transparent
-                ? [
-                    BoxShadow(
-                      color: widget.hoverColor.withValues(alpha: 0.4),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
-                    ),
-                  ]
-                : [],
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (widget.icon != null) ...[
-                Icon(
-                  widget.icon,
-                  color: _isHovered ? widget.hoverTextColor : widget.textColor,
-                  size: 18,
-                ),
-                const SizedBox(width: 8),
-              ],
-              Text(
-                widget.text,
-                style: TextStyle(
-                  color: _isHovered ? widget.hoverTextColor : widget.textColor,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 15,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 class _HoverMenuItem extends StatefulWidget {
   final String title;

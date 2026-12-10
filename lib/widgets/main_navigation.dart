@@ -148,8 +148,13 @@ class _MainNavigationState extends State<MainNavigation> {
 
     final pages = [
       const HomePage(),
-      PlanPage(package: package, preselectedDestinationName: destination), // UPDATED
-      const MapPage(),
+      isLoggedIn
+          ? PlanPage(package: package, preselectedDestinationName: destination)
+          : const GuestRedirectView(
+              title: 'Sign In Required',
+              description: 'Sign in to create and save your Samal trip plans.',
+            ),
+      MapPage(active: _currentIndex == 2),
       isLoggedIn
           ? const FavoritePage()
           : const GuestRedirectView(

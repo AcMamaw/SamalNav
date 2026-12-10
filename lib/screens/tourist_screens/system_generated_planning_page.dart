@@ -130,7 +130,23 @@ class _SystemGeneratedPlanningPageState
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Theme(
+    data: ThemeData.from(
+      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2864CE))
+          .copyWith(surface: Colors.white, onSurface: Colors.black,
+              onSurfaceVariant: Colors.black),
+    ).copyWith(
+      scaffoldBackgroundColor: Colors.white,
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Colors.white,
+        foregroundColor: Colors.black,
+      ),
+      cardTheme: const CardThemeData(color: Color(0xFFF4F7FB)),
+    ),
+    child: _buildPlanningScaffold(),
+  );
+
+  Widget _buildPlanningScaffold() => Scaffold(
     appBar: AppBar(title: const Text('System-generated planning')),
     body: SafeArea(
       child: ListView(
@@ -321,8 +337,7 @@ class _SystemGeneratedPlanningPageState
             ),
             subtitle: Text(
               '$selection\n'
-              '${confirmed ? 'Supported missing trip fields may use these values.' : 'Saved profile values will not be applied to CARS.'} '
-              'The current trip configuration is preserved.',
+              '${confirmed ? 'Supported missing trip fields may use these values.' : 'Recommendations use the trip settings shown above.'}',
             ),
             isThreeLine: true,
           ),

@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/tourist_planning_profile.dart';
+import 'offline_cache_service.dart';
 
 /// Authenticated-user access to `public.tourist_details`.
 ///
@@ -13,6 +14,14 @@ class TouristPlanningProfileService {
 
   TouristPlanningProfileService({SupabaseClient? client})
     : _client = client ?? Supabase.instance.client;
+
+  /// Reads preferences explicitly saved through this app on this device.
+  TouristPlanningProfile? readSavedPlanDefaults() {
+    final userId = _requireCurrentUserId();
+    final data = OfflineCacheService.readSnapshot('plan_defaults:$userId');
+    if (data == null) return null;
+    return TouristPlanningProfile.fromJson(data['data'] as Map<String, dynamic>);
+  }
 
   /// Returns null when the signed-in user's row does not exist.
   ///
@@ -88,8 +97,23 @@ class TouristPlanningProfileService {
         'No accessible planning profile exists for the authenticated user.',
       );
     }
+    final savedProfile = TouristPlanningProfile.fromJson(row);
+    try {
+      await OfflineCacheService.saveSnapshot('plan_defaults:$userId', {
+        ...savedProfile.toJson()
+          ..remove('current_lat')
+          ..remove('current_lng'),
+        'id': savedProfile.id,
+        'user_id': userId,
+        'created_at': savedProfile.createdAt.toIso8601String(),
+      });
+    } on Exception {
+      // The server save already succeeded.
+    } on StateError {
+      // The cache may be unavailable outside regular app startup.
+    }
     return TouristPlanningProfileSnapshot(
-      profile: TouristPlanningProfile.fromJson(row),
+      profile: savedProfile,
       // No deployed confirmation field exists yet; never infer confirmation
       // from the persisted values, including values explicitly just edited.
       preferencesConfirmed: false,
