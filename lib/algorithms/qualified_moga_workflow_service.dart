@@ -4,10 +4,15 @@ import 'qualified_moga_optimizer.dart';
 import 'reservation_aware_moga_scheduler.dart';
 import 'pre_booked_extension_reassessment.dart';
 import '../models/pre_booked_reservation.dart';
+import 'qualified_moga_extension_route_refresher.dart';
 
 /// All provider work and evidence qualification happens here, before MO-GA.
 /// Implementations may use PreparedRouteMatrixBuilder and must not make
 /// provider calls from the optimizer or its candidate evaluators.
+/// When a draft contains tourist-reported completed stops, preparation must
+/// retain their route endpoints so the latest completed stop can be used as
+/// the remaining-itinerary execution origin without selecting it as a flexible
+/// destination again.
 abstract interface class QualifiedMogaAssessmentPreparer {
   Future<PreparedQualifiedMogaAssessment> prepare(ItineraryDraft draft);
 }
@@ -69,11 +74,19 @@ class QualifiedMogaWorkflowException implements Exception {
 class QualifiedMogaWorkflowService {
   final QualifiedMogaAssessmentPreparer assessmentPreparer;
   final QualifiedMogaExtensionReassessmentHandler? extensionReassessment;
+  final QualifiedMogaExtensionRouteRefresher? extensionRouteRefresher;
   final QualifiedMogaOptimizer optimizer;
+  final Map<
+    String,
+    ({DateTime draftUpdatedAt, PreparedQualifiedMogaAssessment assessment})
+  >
+  _preparedByDraftId = {};
+  final Map<String, String> _latestExtensionRevisionByDraftId = {};
 
   QualifiedMogaWorkflowService({
     required this.assessmentPreparer,
     this.extensionReassessment,
+    this.extensionRouteRefresher,
     QualifiedMogaOptimizer? optimizer,
   }) : optimizer = optimizer ?? QualifiedMogaOptimizer();
 
@@ -85,21 +98,46 @@ class QualifiedMogaWorkflowService {
     required DateTime reportedAt,
     required String extensionRevisionId,
     String? reason,
-  }) {
+  }) async {
     final handler = extensionReassessment;
-    if (handler == null) {
-      throw const QualifiedMogaWorkflowException(
-        'Extension route reassessment is unavailable until a qualified extension evidence handler is configured. The tourist report remains in the local arrangement history.',
+    if (handler != null) {
+      return handler.reassess(
+        acceptedDraft: acceptedDraft,
+        reservationId: reservationId,
+        kind: kind,
+        reportedTiming: reportedTiming,
+        reportedAt: reportedAt,
+        extensionRevisionId: extensionRevisionId,
+        reason: reason,
       );
     }
-    return handler.reassess(
+    final refresher = extensionRouteRefresher;
+    final cached = _preparedByDraftId[acceptedDraft.id];
+    if (refresher == null || cached == null) {
+      throw const QualifiedMogaWorkflowException(
+        'Extension route reassessment requires the current prepared assessment and an injected qualified routing provider. The tourist report remains in local history.',
+      );
+    }
+    if (!_assessmentMatchesCurrentDraft(acceptedDraft, cached.assessment)) {
+      throw const QualifiedMogaWorkflowException(
+        'Extension route reassessment evidence no longer matches the accepted itinerary, assigned days, destinations, or arrangement revisions. Requalify the itinerary before reporting another change.',
+      );
+    }
+    _latestExtensionRevisionByDraftId[acceptedDraft.id] = extensionRevisionId;
+    return refresher.reassess(
       acceptedDraft: acceptedDraft,
+      previousAssessment: cached.assessment,
       reservationId: reservationId,
       kind: kind,
       reportedTiming: reportedTiming,
       reportedAt: reportedAt,
       extensionRevisionId: extensionRevisionId,
+      proposalId: 'extension-proposal:$extensionRevisionId',
       reason: reason,
+      optimizer: optimizer,
+      isCurrent: () =>
+          _latestExtensionRevisionByDraftId[acceptedDraft.id] ==
+          extensionRevisionId,
     );
   }
 
@@ -121,7 +159,105 @@ class QualifiedMogaWorkflowService {
       );
     }
 
-    final assessment = await assessmentPreparer.prepare(draft);
+    _preparedByDraftId.remove(draft.id);
+    final prepared = await assessmentPreparer.prepare(draft);
+    final completedStops = draft.completedStops
+        .map(
+          (stop) => CompletedStopExecutionSnapshot(
+            destinationId: stop.destinationId,
+            actualStartedAt: stop.actualStartedAt,
+            actualCompletedAt: stop.actualCompletedAt,
+            executionOriginEndpointIdentity: null,
+            sourceReference: stop.sourceReference,
+          ),
+        )
+        .toList();
+    final latestTouristCompletion = draft.completedStops.isEmpty
+        ? null
+        : draft.completedStops.reduce(
+            (current, candidate) =>
+                candidate.actualCompletedAt.isAfter(current.actualCompletedAt)
+                ? candidate
+                : current,
+          );
+    if (latestTouristCompletion != null &&
+        !prepared.input.destinationEndpoints.containsKey(
+          latestTouristCompletion.destinationId,
+        )) {
+      throw const QualifiedMogaWorkflowException(
+        'The latest tourist-reported completed stop lacks a qualified endpoint for remaining-route reassessment.',
+      );
+    }
+    final selectedIds = _selectedIds(draft).toSet();
+    if (completedStops.any(
+      (stop) => selectedIds.contains(stop.destinationId),
+    )) {
+      throw const QualifiedMogaWorkflowException(
+        'Completed visits must be removed from the flexible destination set before reassessment.',
+      );
+    }
+    final existingContext = prepared.reservationContext;
+    final Map<String, CompletedStopExecutionSnapshot> mergedCompletedStops = {
+      for (final stop in existingContext?.completedStops ?? const [])
+        stop.destinationId: stop,
+    };
+    if (mergedCompletedStops.length !=
+        (existingContext?.completedStops.length ?? 0)) {
+      throw const QualifiedMogaWorkflowException(
+        'Prepared completed-stop identities must be unique.',
+      );
+    }
+    for (final stop in completedStops) {
+      final existing = mergedCompletedStops[stop.destinationId];
+      if (existing != null &&
+          (existing.actualStartedAt != stop.actualStartedAt ||
+              existing.actualCompletedAt != stop.actualCompletedAt ||
+              existing.sourceReference != stop.sourceReference)) {
+        throw const QualifiedMogaWorkflowException(
+          'Prepared and tourist-reported completed-stop evidence conflict for the same destination.',
+        );
+      }
+      mergedCompletedStops[stop.destinationId] = existing ?? stop;
+    }
+    final assessment = completedStops.isEmpty
+        ? prepared
+        : PreparedQualifiedMogaAssessment(
+            input: prepared.input,
+            scheduleInputs: prepared.scheduleInputs,
+            reservationContext: ReservationAwareMogaContext(
+              commitments: existingContext?.commitments ?? const [],
+              appointmentToDestinationId:
+                  existingContext?.appointmentToDestinationId ?? const {},
+              ambiguousAssociationArrangementIds:
+                  existingContext?.ambiguousAssociationArrangementIds ??
+                  const {},
+              completedStops: mergedCompletedStops.values.toList(),
+              accommodationOriginReservationIdByDay:
+                  existingContext?.accommodationOriginReservationIdByDay ??
+                  const {},
+              accommodationClockEvidenceByReservationId:
+                  existingContext?.accommodationClockEvidenceByReservationId ??
+                  const {},
+              accommodationEvents:
+                  existingContext?.accommodationEvents ?? const [],
+              overnightMovements:
+                  existingContext?.overnightMovements ?? const [],
+              unresolvedOvernightContinuities:
+                  existingContext?.unresolvedOvernightContinuities ?? const [],
+              sameLocationOvernightContinuities:
+                  existingContext?.sameLocationOvernightContinuities ??
+                  const [],
+              executionOriginEndpointIdentity:
+                  latestTouristCompletion?.destinationId ??
+                  existingContext?.executionOriginEndpointIdentity,
+              executionAssessmentAt:
+                  latestTouristCompletion?.actualCompletedAt ??
+                  existingContext?.executionAssessmentAt,
+              executionDayNumber:
+                  latestTouristCompletion?.assignedDay ??
+                  existingContext?.executionDayNumber,
+            ),
+          );
     _validateAssessmentIdentity(draft, assessment.input);
     if (assessment.scheduleInputs.assessedAt.toUtc() !=
         assessment.input.routeMatrix.assessedAt.toUtc()) {
@@ -141,6 +277,10 @@ class QualifiedMogaWorkflowService {
         'Qualified MO-GA returned a result for a different draft or destination set.',
       );
     }
+    _preparedByDraftId[draft.id] = (
+      draftUpdatedAt: draft.updatedAt,
+      assessment: assessment,
+    );
     return result;
   }
 
@@ -209,6 +349,47 @@ class QualifiedMogaWorkflowService {
     }
   }
 
+  /// Allows lifecycle-only changes (optimizing/result/accepted stage and a
+  /// result-derived stop order) while rejecting any changed planning input.
+  /// This lets the preparation done before MO-GA remain available for a
+  /// tourist-initiated extension without trusting an obsolete draft timestamp.
+  static bool _assessmentMatchesCurrentDraft(
+    ItineraryDraft draft,
+    PreparedQualifiedMogaAssessment assessment,
+  ) {
+    try {
+      _validateAssessmentIdentity(draft, assessment.input);
+    } on QualifiedMogaWorkflowException {
+      return false;
+    }
+    if (assessment.input.travelMode != draft.trip.travelMode) return false;
+    final currentDays = <int, Set<String>>{};
+    for (final stop in draft.stops.where((item) => item.isIncluded)) {
+      final day = stop.assignedDay ?? (draft.trip.durationDays == 1 ? 1 : null);
+      if (day == null) return false;
+      currentDays.putIfAbsent(day, () => {}).add(stop.destinationId);
+      final endpoint =
+          assessment.input.destinationEndpoints[stop.destinationId];
+      if (endpoint == null ||
+          endpoint.coordinates.latitude != stop.destination.latitude ||
+          endpoint.coordinates.longitude != stop.destination.longitude) {
+        return false;
+      }
+    }
+    final preparedDays = {
+      for (final day in assessment.input.assignedDays)
+        day.dayNumber: day.destinationIds.toSet(),
+    };
+    if (currentDays.length != preparedDays.length) return false;
+    for (final entry in currentDays.entries) {
+      if (!preparedDays.containsKey(entry.key) ||
+          !_sameIds(entry.value, preparedDays[entry.key]!)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   static bool _sameRevisionIds(
     PreBookedReservation left,
     PreBookedReservation right,
@@ -229,6 +410,7 @@ class QualifiedMogaWorkflowService {
       left.startDate == right.startDate &&
       left.durationDays == right.durationDays &&
       left.availableHoursPerDay == right.availableHoursPerDay &&
+      left.dailyStartMinute == right.dailyStartMinute &&
       left.budgetMinimum == right.budgetMinimum &&
       left.budgetMaximum == right.budgetMaximum &&
       left.budgetBasis == right.budgetBasis &&

@@ -207,6 +207,58 @@ void main() {
     );
 
     test(
+      'extension assessment reuses only evidence still qualified in context',
+      () async {
+        final provider = _SyntheticProvider(expected, coords, assessedAt, date);
+        final builder = PreparedRouteMatrixBuilder(provider: provider);
+        final leg = RequiredDirectedRouteLeg(
+          from: endpoints['O']!,
+          to: endpoints['A']!,
+          itineraryDate: date,
+        );
+        final original = await builder.prepare(
+          requiredLegs: [leg],
+          context: _context(date, assessedAt),
+          assessedAt: assessedAt,
+        );
+        expect(provider.calls, 1);
+        final revisedAt = assessedAt.add(const Duration(hours: 1));
+        final reused = await builder.prepare(
+          requiredLegs: [leg],
+          context: _context(date, revisedAt, id: 'extension-revision-2'),
+          assessedAt: revisedAt,
+          previousMatrix: original,
+        );
+        expect(provider.calls, 1);
+        expect(reused.assessmentContextId, 'extension-revision-2');
+        expect(
+          reused.entries.values.single.reason,
+          contains('Reused route evidence'),
+        );
+
+        final nextDay = date.add(const Duration(days: 1));
+        final staleAt = assessedAt.add(const Duration(days: 2));
+        final refreshed = await builder.prepare(
+          requiredLegs: [
+            RequiredDirectedRouteLeg(
+              from: endpoints['O']!,
+              to: endpoints['A']!,
+              itineraryDate: nextDay,
+            ),
+          ],
+          context: _context(nextDay, staleAt, id: 'extension-revision-3'),
+          assessedAt: staleAt,
+          previousMatrix: reused,
+        );
+        expect(provider.calls, 2);
+        expect(
+          refreshed.entries.values.single.status,
+          PreparedRouteStatus.stale,
+        );
+      },
+    );
+
+    test(
       'keeps qualified zero distinct and does not road-route a required transfer',
       () async {
         final withZero = Map<String, (double, double)>.from(expected)

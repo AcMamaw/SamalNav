@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:samal_nav/algorithms/cars_available_time_evidence.dart';
+import 'package:samal_nav/algorithms/cars_budget_assessment.dart';
+import 'package:samal_nav/algorithms/cars_rating_budget_time_recommendation_adapter.dart';
 import 'package:samal_nav/algorithms/cars_travel_assessment.dart';
 import 'package:samal_nav/algorithms/prepared_moga_route_input.dart';
 import 'package:samal_nav/algorithms/pre_booked_extension_reassessment.dart';
@@ -245,6 +247,634 @@ void main() {
         isTrue,
       );
       expect(result.commitmentMinutes, 0);
+    },
+  );
+
+  test(
+    'qualified accommodation clock evidence schedules check-in and checkout',
+    () {
+      final stay = PreBookedReservation(
+        id: 'timed-stay',
+        type: PreBookedReservationType.accommodation,
+        nameSnapshot: 'Synthetic stay',
+        locationSnapshot: 'Synthetic stay location',
+        accommodationStay: ReservationAccommodationStay(
+          checkInDate: ReservationLocalDate(year: 2026, month: 12, day: 10),
+          checkOutDate: ReservationLocalDate(year: 2026, month: 12, day: 11),
+          checkInTime: '14:00',
+          checkOutTime: '11:00',
+        ),
+      );
+      final fixture = _emptyFixture(assessedAt, date);
+      final checkInInput = _withAppointments(
+        fixture.input,
+        [stay],
+        {'stay-endpoint': (OptimizerEndpointKind.commitment, 7.2, 125.2)},
+        {'O1->stay-endpoint': (2, 20)},
+      );
+      QualifiedMogaScheduleInputs scheduleAt(double minute) =>
+          QualifiedMogaScheduleInputs(
+            assessedAt: assessedAt,
+            dailyCapacityMinutes: const {1: 480},
+            dailyStartMinute: {1: minute},
+            destinationEligibility: const {},
+          );
+      final checkInContext = ReservationAwareMogaContext(
+        commitments: [
+          ProtectedCommitmentPlacement(
+            reservation: stay,
+            endpointIdentity: 'stay-endpoint',
+            dayNumber: 1,
+          ),
+        ],
+        accommodationClockEvidenceByReservationId: {
+          stay.id: QualifiedAccommodationClockEvidence(
+            reservationId: stay.id,
+            dayNumber: 1,
+            checkInSemantics: AccommodationClockSemantics.earliestAllowed,
+            checkInArrivalMinute: 14 * 60 + 20,
+            checkInServiceMinutes: 10,
+            checkInRouteKey: DirectedRouteKey(
+              'O1',
+              'stay-endpoint',
+              itineraryDate: date,
+              mode: PreferredTravelMode.car,
+            ),
+            checkOutSemantics: null,
+            checkOutArrivalMinute: null,
+            checkOutServiceMinutes: null,
+            source: 'synthetic qualified accommodation policy evidence',
+            retrievedAt: assessedAt,
+            freshUntil: assessedAt.add(const Duration(days: 1)),
+          ),
+        },
+      );
+      final checkIn = const ReservationAwareMogaScheduler().evaluateDay(
+        input: checkInInput,
+        scheduleInputs: scheduleAt(14 * 60),
+        context: checkInContext,
+        day: checkInInput.assignedDays.single,
+        scheduleGenes: const [],
+      );
+      expect(checkIn.travelMinutes, 20);
+      expect(checkIn.commitmentMinutes, 10);
+      expect(checkIn.requiredWaitingMinutes, 0);
+      expect(checkIn.workloadMinutes, 30);
+      expect(
+        checkIn.diagnostics
+            .singleWhere((item) => item.identity == 'accommodation-check-in')
+            .observedValue,
+        14 * 60 + 30,
+      );
+      expect(
+        checkIn.diagnostics
+            .singleWhere((item) => item.identity == 'accommodation-check-in')
+            .status,
+        MogaConstraintStatus.satisfied,
+      );
+
+      final earlyArrivalContext = ReservationAwareMogaContext(
+        commitments: checkInContext.commitments,
+        accommodationClockEvidenceByReservationId: {
+          stay.id: QualifiedAccommodationClockEvidence(
+            reservationId: stay.id,
+            dayNumber: 1,
+            checkInSemantics: AccommodationClockSemantics.earliestAllowed,
+            checkInArrivalMinute: 13 * 60 + 50,
+            checkInServiceMinutes: 10,
+            checkInRouteKey: checkInContext
+                .accommodationClockEvidenceByReservationId[stay.id]!
+                .checkInRouteKey,
+            checkOutSemantics: null,
+            checkOutArrivalMinute: null,
+            checkOutServiceMinutes: null,
+            source: 'synthetic qualified accommodation policy evidence',
+            retrievedAt: assessedAt,
+            freshUntil: assessedAt.add(const Duration(days: 1)),
+          ),
+        },
+      );
+      final earlyArrival = const ReservationAwareMogaScheduler().evaluateDay(
+        input: checkInInput,
+        scheduleInputs: scheduleAt(13 * 60 + 30),
+        context: earlyArrivalContext,
+        day: checkInInput.assignedDays.single,
+        scheduleGenes: const [],
+      );
+      expect(earlyArrival.requiredWaitingMinutes, 10);
+      expect(earlyArrival.workloadMinutes, 40);
+
+      final missingServiceContext = ReservationAwareMogaContext(
+        commitments: checkInContext.commitments,
+        accommodationClockEvidenceByReservationId: {
+          stay.id: QualifiedAccommodationClockEvidence(
+            reservationId: stay.id,
+            dayNumber: 1,
+            checkInSemantics: AccommodationClockSemantics.fixedAppointment,
+            checkInArrivalMinute: 14 * 60,
+            checkInServiceMinutes: null,
+            checkInRouteKey: checkInContext
+                .accommodationClockEvidenceByReservationId[stay.id]!
+                .checkInRouteKey,
+            checkOutSemantics: null,
+            checkOutArrivalMinute: null,
+            checkOutServiceMinutes: null,
+            source: 'synthetic qualified accommodation policy evidence',
+            retrievedAt: assessedAt,
+            freshUntil: assessedAt.add(const Duration(days: 1)),
+          ),
+        },
+      );
+      final missingService = const ReservationAwareMogaScheduler().evaluateDay(
+        input: checkInInput,
+        scheduleInputs: scheduleAt(13 * 60 + 30),
+        context: missingServiceContext,
+        day: checkInInput.assignedDays.single,
+        scheduleGenes: const [],
+      );
+      expect(
+        missingService.diagnostics.any(
+          (item) =>
+              item.identity == 'accommodation-check-in' &&
+              item.status == MogaConstraintStatus.unknown,
+        ),
+        isTrue,
+      );
+      expect(missingService.workloadMinutes, isNull);
+
+      final ambiguousEvidence =
+          checkInContext.accommodationClockEvidenceByReservationId[stay.id]!;
+      final ambiguousSemantics = ReservationAwareMogaContext(
+        commitments: checkInContext.commitments,
+        accommodationClockEvidenceByReservationId: {
+          stay.id: QualifiedAccommodationClockEvidence(
+            reservationId: stay.id,
+            dayNumber: 1,
+            checkInSemantics: null,
+            checkInArrivalMinute: ambiguousEvidence.checkInArrivalMinute,
+            checkInServiceMinutes: ambiguousEvidence.checkInServiceMinutes,
+            checkInRouteKey: ambiguousEvidence.checkInRouteKey,
+            checkOutSemantics: null,
+            checkOutArrivalMinute: null,
+            checkOutServiceMinutes: null,
+            source: 'synthetic timing with unresolved semantics',
+            retrievedAt: assessedAt,
+            freshUntil: assessedAt.add(const Duration(days: 1)),
+          ),
+        },
+      );
+      final ambiguous = const ReservationAwareMogaScheduler().evaluateDay(
+        input: checkInInput,
+        scheduleInputs: scheduleAt(14 * 60),
+        context: ambiguousSemantics,
+        day: checkInInput.assignedDays.single,
+        scheduleGenes: const [],
+      );
+      expect(
+        ambiguous.diagnostics.any(
+          (item) =>
+              item.identity == 'accommodation-check-in' &&
+              item.status == MogaConstraintStatus.unknown,
+        ),
+        isTrue,
+      );
+
+      final checkoutDate = DateTime.utc(2026, 12, 11);
+      final checkoutInput = _multiDayInput(assessedAt, date, checkoutDate);
+      final checkoutContext = ReservationAwareMogaContext(
+        commitments: [
+          ProtectedCommitmentPlacement(
+            reservation: stay,
+            endpointIdentity: 'O1',
+            dayNumber: 2,
+          ),
+        ],
+        accommodationOriginReservationIdByDay: const {2: 'timed-stay'},
+        accommodationClockEvidenceByReservationId: {
+          stay.id: QualifiedAccommodationClockEvidence(
+            reservationId: stay.id,
+            dayNumber: 2,
+            checkInSemantics: null,
+            checkInArrivalMinute: null,
+            checkInServiceMinutes: null,
+            checkInRouteKey: null,
+            checkOutSemantics: AccommodationClockSemantics.latestRequired,
+            checkOutArrivalMinute: 10 * 60 + 40,
+            checkOutServiceMinutes: 10,
+            source: 'synthetic qualified accommodation policy evidence',
+            retrievedAt: assessedAt,
+            freshUntil: assessedAt.add(const Duration(days: 1)),
+          ),
+        },
+      );
+      final checkout = const ReservationAwareMogaScheduler().evaluateDay(
+        input: checkoutInput,
+        scheduleInputs: QualifiedMogaScheduleInputs(
+          assessedAt: assessedAt,
+          dailyCapacityMinutes: const {1: 480, 2: 480},
+          dailyStartMinute: const {1: 540, 2: 640},
+          destinationEligibility: const {},
+        ),
+        context: checkoutContext,
+        day: checkoutInput.assignedDays.last,
+        scheduleGenes: const [],
+      );
+      expect(
+        checkout.diagnostics
+            .singleWhere((item) => item.identity == 'accommodation-check-out')
+            .status,
+        MogaConstraintStatus.satisfied,
+      );
+      expect(
+        checkout.diagnostics
+            .singleWhere((item) => item.identity == 'accommodation-check-out')
+            .observedValue,
+        10 * 60 + 50,
+      );
+      expect(checkout.commitmentMinutes, 10);
+    },
+  );
+
+  test('fixed accommodation check-in accepts exact arrival', () {
+    final stay = PreBookedReservation(
+      id: 'fixed-stay',
+      type: PreBookedReservationType.accommodation,
+      nameSnapshot: 'Synthetic fixed stay',
+      locationSnapshot: 'Synthetic stay location',
+      accommodationStay: ReservationAccommodationStay(
+        checkInDate: ReservationLocalDate(year: 2026, month: 12, day: 10),
+        checkOutDate: ReservationLocalDate(year: 2026, month: 12, day: 11),
+        checkInTime: '14:00',
+        checkOutTime: '11:00',
+      ),
+    );
+    final fixture = _emptyFixture(assessedAt, date);
+    final input = _withAppointments(
+      fixture.input,
+      [stay],
+      {'stay-endpoint': (OptimizerEndpointKind.commitment, 7.2, 125.2)},
+      {'O1->stay-endpoint': (2, 20)},
+    );
+    final context = ReservationAwareMogaContext(
+      commitments: [
+        ProtectedCommitmentPlacement(
+          reservation: stay,
+          endpointIdentity: 'stay-endpoint',
+          dayNumber: 1,
+        ),
+      ],
+      accommodationClockEvidenceByReservationId: {
+        stay.id: QualifiedAccommodationClockEvidence(
+          reservationId: stay.id,
+          dayNumber: 1,
+          checkInSemantics: AccommodationClockSemantics.fixedAppointment,
+          checkInArrivalMinute: 14 * 60,
+          checkInServiceMinutes: 10,
+          checkInRouteKey: DirectedRouteKey(
+            'O1',
+            'stay-endpoint',
+            itineraryDate: date,
+            mode: PreferredTravelMode.car,
+          ),
+          checkOutSemantics: AccommodationClockSemantics.latestRequired,
+          checkOutArrivalMinute: null,
+          checkOutServiceMinutes: null,
+          source: 'synthetic qualified accommodation policy evidence',
+          retrievedAt: assessedAt,
+          freshUntil: assessedAt.add(const Duration(days: 1)),
+        ),
+      },
+    );
+    final result = const ReservationAwareMogaScheduler().evaluateDay(
+      input: input,
+      scheduleInputs: QualifiedMogaScheduleInputs(
+        assessedAt: assessedAt,
+        dailyCapacityMinutes: const {1: 480},
+        dailyStartMinute: const {1: 13 * 60 + 40},
+        destinationEligibility: const {},
+      ),
+      context: context,
+      day: input.assignedDays.single,
+      scheduleGenes: const [],
+    );
+    expect(
+      result.diagnostics
+          .singleWhere((item) => item.identity == 'accommodation-check-in')
+          .status,
+      MogaConstraintStatus.satisfied,
+    );
+    expect(
+      result.diagnostics
+          .singleWhere((item) => item.identity == 'accommodation-check-in')
+          .observedValue,
+      14 * 60 + 10,
+    );
+  });
+
+  test('checkout after the required deadline is infeasible', () {
+    final checkoutStay = PreBookedReservation(
+      id: 'late-checkout',
+      type: PreBookedReservationType.accommodation,
+      nameSnapshot: 'Synthetic stay',
+      locationSnapshot: 'Synthetic stay location',
+      accommodationStay: ReservationAccommodationStay(
+        checkInDate: ReservationLocalDate(year: 2026, month: 12, day: 9),
+        checkOutDate: ReservationLocalDate(year: 2026, month: 12, day: 10),
+        checkOutTime: '11:00',
+      ),
+    );
+    final fixture = _emptyFixture(assessedAt, date);
+    final context = ReservationAwareMogaContext(
+      commitments: [
+        ProtectedCommitmentPlacement(
+          reservation: checkoutStay,
+          endpointIdentity: 'O1',
+          dayNumber: 1,
+        ),
+      ],
+      accommodationOriginReservationIdByDay: const {1: 'late-checkout'},
+      accommodationClockEvidenceByReservationId: {
+        checkoutStay.id: QualifiedAccommodationClockEvidence(
+          reservationId: checkoutStay.id,
+          dayNumber: 1,
+          checkInSemantics: null,
+          checkInArrivalMinute: null,
+          checkInServiceMinutes: null,
+          checkInRouteKey: null,
+          checkOutSemantics: AccommodationClockSemantics.latestRequired,
+          checkOutArrivalMinute: 11 * 60 + 5,
+          checkOutServiceMinutes: 10,
+          source: 'synthetic qualified accommodation policy evidence',
+          retrievedAt: assessedAt,
+          freshUntil: assessedAt.add(const Duration(days: 1)),
+        ),
+      },
+    );
+    final result = const ReservationAwareMogaScheduler().evaluateDay(
+      input: fixture.input,
+      scheduleInputs: fixture.scheduleInputs,
+      context: context,
+      day: fixture.input.assignedDays.single,
+      scheduleGenes: const [],
+    );
+    expect(
+      result.diagnostics
+          .singleWhere((item) => item.identity == 'accommodation-check-out')
+          .status,
+      MogaConstraintStatus.violated,
+    );
+  });
+
+  test('itinerary budget includes qualified arrangement costs once', () {
+    final fixture = _fixture(assessedAt, date);
+    final activity = _appointment(
+      'activity-cost',
+      start: DateTime.utc(2026, 12, 10, 2),
+      end: DateTime.utc(2026, 12, 10, 3),
+    );
+    final dining = PreBookedReservation(
+      id: 'dining-cost',
+      type: PreBookedReservationType.dining,
+      nameSnapshot: 'Synthetic dining commitment',
+      locationSnapshot: 'Synthetic dining location',
+      appointmentTime: ReservationAppointmentTime(
+        startsAt: DateTime.utc(2026, 12, 10, 4),
+        suppliedAs: AppointmentTimeInputKind.duration,
+        suppliedDurationSeconds: 1800,
+      ),
+    );
+    final stay = PreBookedReservation(
+      id: 'stay-cost',
+      type: PreBookedReservationType.accommodation,
+      nameSnapshot: 'Synthetic accommodation',
+      locationSnapshot: 'Synthetic stay location',
+      accommodationStay: ReservationAccommodationStay(
+        checkInDate: ReservationLocalDate(year: 2026, month: 12, day: 10),
+        checkOutDate: ReservationLocalDate(year: 2026, month: 12, day: 12),
+      ),
+    );
+    final reservations = [activity, dining, stay];
+    final routeValues = <String, (double, double)>{};
+    final endpointInfo = <String, (OptimizerEndpointKind, double, double)>{};
+    for (var index = 0; index < reservations.length; index++) {
+      final reservation = reservations[index];
+      endpointInfo[reservation.id] = (
+        OptimizerEndpointKind.commitment,
+        7.2 + index * 0.01,
+        125.2 + index * 0.01,
+      );
+      routeValues['O1->${reservation.id}'] = (1, 10);
+      routeValues['${reservation.id}->X'] = (1, 10);
+    }
+    routeValues['${activity.id}->${dining.id}'] = (1, 10);
+    final prepared = _withAppointments(
+      fixture.input,
+      reservations,
+      endpointInfo,
+      routeValues,
+    );
+    final budgeted = _withItineraryCostEvidence(
+      prepared,
+      maximum: 2200,
+      destinationEvidence: _costEvidence(
+        prepared.tripConfiguration,
+        'X',
+        assessedAt,
+        [
+          _cost(
+            'admission-X',
+            BudgetCostComponent.entrance,
+            150,
+            BudgetPricingUnit.perPerson,
+            assessedAt,
+          ),
+          _cost(
+            'linked-activity-fee',
+            BudgetCostComponent.activity,
+            400,
+            BudgetPricingUnit.perGroup,
+            assessedAt,
+          ),
+        ],
+        {BudgetCostComponent.entrance, BudgetCostComponent.activity},
+      ),
+      arrangementEvidence: {
+        activity.id: _costEvidence(
+          prepared.tripConfiguration,
+          activity.id,
+          assessedAt,
+          [
+            _cost(
+              'linked-activity-fee',
+              BudgetCostComponent.activity,
+              400,
+              BudgetPricingUnit.perGroup,
+              assessedAt,
+            ),
+          ],
+          {BudgetCostComponent.activity},
+        ),
+        stay.id: _costEvidence(
+          prepared.tripConfiguration,
+          stay.id,
+          assessedAt,
+          [
+            _cost(
+              'stay-fee',
+              BudgetCostComponent.accommodation,
+              1200,
+              BudgetPricingUnit.perGroup,
+              assessedAt,
+              paymentStatus: BudgetPaymentStatus.paid,
+            ),
+          ],
+          {BudgetCostComponent.accommodation},
+        ),
+        dining.id: _costEvidence(
+          prepared.tripConfiguration,
+          dining.id,
+          assessedAt,
+          [
+            _cost(
+              'dining-fee',
+              BudgetCostComponent.food,
+              300,
+              BudgetPricingUnit.perGroup,
+              assessedAt,
+            ),
+          ],
+          {BudgetCostComponent.food},
+        ),
+      },
+      explicitlyLinked: {'linked-activity-fee'},
+    );
+    final context = _context(reservations, {
+      for (final reservation in reservations) reservation.id: reservation.id,
+    });
+    QualifiedMogaCandidate evaluate(double maximum) {
+      final withMaximum = _withBudgetMaximum(budgeted, maximum);
+      return QualifiedMogaOptimizer(
+        populationSize: 1,
+        generations: 0,
+      ).evaluateCandidate(
+        input: withMaximum,
+        scheduleInputs: fixture.scheduleInputs,
+        destinationIdsByDay: const {
+          1: ['X'],
+        },
+        reservationContext: context,
+      );
+    }
+
+    final exact = evaluate(2200);
+    expect(
+      exact.constraints
+          .firstWhere((d) => d.identity == 'maximum-budget')
+          .status,
+      MogaConstraintStatus.satisfied,
+    );
+    expect(exact.qualifiedMandatoryCostTotal, 2200);
+    expect(
+      exact.qualifiedMandatoryCostItems
+          .singleWhere((item) => item.id == 'stay-fee')
+          .paymentStatus,
+      BudgetPaymentStatus.paid,
+    );
+    expect(exact.qualifiedMandatoryCostItems.map((item) => item.id).toSet(), {
+      'admission-X',
+      'linked-activity-fee',
+      'stay-fee',
+      'dining-fee',
+    });
+    final over = evaluate(2199);
+    expect(
+      over.constraints.firstWhere((d) => d.identity == 'maximum-budget').status,
+      MogaConstraintStatus.violated,
+    );
+  });
+
+  test(
+    'missing arrangement cost stays unknown unless known costs exceed max',
+    () {
+      final fixture = _fixture(assessedAt, date);
+      final dining = PreBookedReservation(
+        id: 'missing-dining',
+        type: PreBookedReservationType.dining,
+        nameSnapshot: 'Synthetic dining commitment',
+        appointmentTime: ReservationAppointmentTime(
+          startsAt: DateTime.utc(2026, 12, 10, 3),
+          suppliedAs: AppointmentTimeInputKind.duration,
+          suppliedDurationSeconds: 1800,
+        ),
+      );
+      final prepared = _withAppointments(
+        fixture.input,
+        [dining],
+        {'missing-dining': (OptimizerEndpointKind.commitment, 7.3, 125.3)},
+        {'O1->missing-dining': (1, 10), 'missing-dining->X': (1, 10)},
+      );
+      final budgeted = _withItineraryCostEvidence(
+        prepared,
+        maximum: 5000,
+        destinationEvidence: _costEvidence(
+          prepared.tripConfiguration,
+          'X',
+          assessedAt,
+          [
+            _cost(
+              'admission',
+              BudgetCostComponent.entrance,
+              150,
+              BudgetPricingUnit.perPerson,
+              assessedAt,
+            ),
+          ],
+          {BudgetCostComponent.entrance},
+        ),
+        arrangementEvidence: {
+          dining.id: _costEvidence(
+            prepared.tripConfiguration,
+            dining.id,
+            assessedAt,
+            const [],
+            {BudgetCostComponent.food},
+            incomplete: {BudgetCostComponent.food},
+          ),
+        },
+      );
+      final result = QualifiedMogaOptimizer(populationSize: 1, generations: 0)
+          .evaluateCandidate(
+            input: _withBudgetMaximum(budgeted, 5000),
+            scheduleInputs: fixture.scheduleInputs,
+            destinationIdsByDay: const {
+              1: ['X'],
+            },
+            reservationContext: _context([dining], {dining.id: dining.id}),
+          );
+      expect(
+        result.constraints
+            .firstWhere((d) => d.identity == 'maximum-budget')
+            .status,
+        MogaConstraintStatus.unknown,
+      );
+      final knownCostsAlreadyOver =
+          QualifiedMogaOptimizer(
+            populationSize: 1,
+            generations: 0,
+          ).evaluateCandidate(
+            input: _withBudgetMaximum(budgeted, 200),
+            scheduleInputs: fixture.scheduleInputs,
+            destinationIdsByDay: const {
+              1: ['X'],
+            },
+            reservationContext: _context([dining], {dining.id: dining.id}),
+          );
+      expect(
+        knownCostsAlreadyOver.constraints
+            .firstWhere((d) => d.identity == 'maximum-budget')
+            .status,
+        MogaConstraintStatus.violated,
+      );
     },
   );
 
@@ -526,6 +1156,174 @@ void main() {
   );
 }
 
+CarsBudgetVisitEvidenceInput _costEvidence(
+  TripConfiguration trip,
+  String identity,
+  DateTime at,
+  List<BudgetCostItem> costs,
+  Set<BudgetCostComponent> completeComponents, {
+  Set<BudgetCostComponent> incomplete = const {},
+}) => CarsBudgetVisitEvidenceInput(
+  trip: trip,
+  perPersonBudget: null,
+  currency: 'PHP',
+  sourceReference: 'synthetic qualified cost evidence',
+  retrievedAt: at,
+  freshUntil: at.add(const Duration(days: 1)),
+  costs: costs,
+  coverage: {
+    for (final component in BudgetCostComponent.values)
+      component: BudgetComponentCoverage(
+        disposition: incomplete.contains(component)
+            ? BudgetComponentDisposition.incomplete
+            : completeComponents.contains(component)
+            ? BudgetComponentDisposition.complete
+            : BudgetComponentDisposition.notRequired,
+        verified: true,
+        source: 'synthetic coverage source',
+        retrievedAt: at,
+        freshUntil: at.add(const Duration(days: 1)),
+      ),
+  },
+  verifiedFreeEvidence: false,
+  destinationIdentifier: identity,
+);
+
+BudgetCostItem _cost(
+  String id,
+  BudgetCostComponent component,
+  double amount,
+  BudgetPricingUnit unit,
+  DateTime at, {
+  BudgetPaymentStatus? paymentStatus,
+}) => BudgetCostItem(
+  id: id,
+  component: component,
+  amount: amount,
+  currency: 'PHP',
+  pricingUnit: unit,
+  verification: BudgetPriceVerification.verified,
+  source: 'synthetic explicitly qualified fixture; not actual prices',
+  retrievedAt: at,
+  freshUntil: at.add(const Duration(days: 1)),
+  quantity: unit == BudgetPricingUnit.perItem ? 1 : null,
+  mandatory: true,
+  paymentStatus: paymentStatus,
+);
+
+PreparedMogaOptimizationInput _withItineraryCostEvidence(
+  PreparedMogaOptimizationInput input, {
+  required double maximum,
+  required CarsBudgetVisitEvidenceInput destinationEvidence,
+  required Map<String, CarsBudgetVisitEvidenceInput> arrangementEvidence,
+  Set<String> explicitlyLinked = const {},
+}) {
+  final trip = _tripWithMaximum(input.tripConfiguration, maximum);
+  CarsBudgetVisitEvidenceInput rebind(
+    CarsBudgetVisitEvidenceInput evidence,
+    String identity,
+  ) => CarsBudgetVisitEvidenceInput(
+    trip: trip,
+    perPersonBudget: evidence.perPersonBudget,
+    currency: evidence.currency,
+    sourceReference: evidence.sourceReference,
+    retrievedAt: evidence.retrievedAt,
+    freshUntil: evidence.freshUntil,
+    costs: evidence.costs,
+    coverage: evidence.coverage,
+    verifiedFreeEvidence: evidence.verifiedFreeEvidence,
+    destinationIdentifier: identity,
+  );
+  return PreparedMogaOptimizationInput(
+    itineraryDraftId: input.itineraryDraftId,
+    planningMethod: input.planningMethod,
+    selectedDestinationUuids: input.selectedDestinationUuids,
+    destinationEndpoints: input.destinationEndpoints,
+    tripConfiguration: trip,
+    assignedDays: input.assignedDays,
+    suppliedOrigins: input.suppliedOrigins,
+    commitmentEndpoints: input.commitmentEndpoints,
+    travelMode: input.travelMode,
+    routeMatrix: input.routeMatrix,
+    visitDurationEvidence: input.visitDurationEvidence,
+    mandatoryCostEvidence: {
+      destinationEvidence.destinationIdentifier: rebind(
+        destinationEvidence,
+        destinationEvidence.destinationIdentifier,
+      ),
+    },
+    mandatoryArrangementCostEvidence: {
+      for (final entry in arrangementEvidence.entries)
+        entry.key: rebind(entry.value, entry.key),
+    },
+    explicitlyLinkedCostItemIds: explicitlyLinked,
+    preBookedSnapshots: input.preBookedSnapshots,
+    requiredTransfers: input.requiredTransfers,
+    assessmentContextId: input.assessmentContextId,
+    diagnostics: input.diagnostics,
+  );
+}
+
+PreparedMogaOptimizationInput _withBudgetMaximum(
+  PreparedMogaOptimizationInput input,
+  double maximum,
+) {
+  final trip = _tripWithMaximum(input.tripConfiguration, maximum);
+  CarsBudgetVisitEvidenceInput rebind(CarsBudgetVisitEvidenceInput evidence) =>
+      CarsBudgetVisitEvidenceInput(
+        trip: trip,
+        perPersonBudget: evidence.perPersonBudget,
+        currency: evidence.currency,
+        sourceReference: evidence.sourceReference,
+        retrievedAt: evidence.retrievedAt,
+        freshUntil: evidence.freshUntil,
+        costs: evidence.costs,
+        coverage: evidence.coverage,
+        verifiedFreeEvidence: evidence.verifiedFreeEvidence,
+        destinationIdentifier: evidence.destinationIdentifier,
+      );
+  return PreparedMogaOptimizationInput(
+    itineraryDraftId: input.itineraryDraftId,
+    planningMethod: input.planningMethod,
+    selectedDestinationUuids: input.selectedDestinationUuids,
+    destinationEndpoints: input.destinationEndpoints,
+    tripConfiguration: trip,
+    assignedDays: input.assignedDays,
+    suppliedOrigins: input.suppliedOrigins,
+    commitmentEndpoints: input.commitmentEndpoints,
+    travelMode: input.travelMode,
+    routeMatrix: input.routeMatrix,
+    visitDurationEvidence: input.visitDurationEvidence,
+    mandatoryCostEvidence: input.mandatoryCostEvidence.map(
+      (key, value) => MapEntry(key, rebind(value)),
+    ),
+    mandatoryArrangementCostEvidence: input.mandatoryArrangementCostEvidence
+        .map((key, value) => MapEntry(key, rebind(value))),
+    explicitlyLinkedCostItemIds: input.explicitlyLinkedCostItemIds,
+    preBookedSnapshots: input.preBookedSnapshots,
+    requiredTransfers: input.requiredTransfers,
+    assessmentContextId: input.assessmentContextId,
+    diagnostics: input.diagnostics,
+  );
+}
+
+TripConfiguration _tripWithMaximum(TripConfiguration source, double maximum) =>
+    TripConfiguration(
+      startDate: source.startDate,
+      durationDays: source.durationDays,
+      availableHoursPerDay: source.availableHoursPerDay,
+      budgetMinimum: source.budgetMinimum,
+      budgetMaximum: maximum,
+      budgetBasis: BudgetBasis.totalGroup,
+      currency: 'PHP',
+      totalGroupSize: 2,
+      childrenCount: 0,
+      eldersCount: 0,
+      origin: source.origin,
+      travelMode: source.travelMode,
+      requiredTransfers: source.requiredTransfers,
+    );
+
 PreBookedReservation _appointment(
   String id, {
   required DateTime start,
@@ -688,6 +1486,51 @@ PreparedMogaOptimizationInput _emptyInput(
     requiredTransfers: const [],
     assessmentContextId: matrix.assessmentContextId,
     diagnostics: const [],
+  );
+}
+
+PreparedMogaOptimizationInput _multiDayInput(
+  DateTime at,
+  DateTime firstDate,
+  DateTime secondDate,
+) {
+  final base = _emptyInput(at, firstDate, const []);
+  final origin = base.assignedDays.single.suppliedOrigin;
+  return PreparedMogaOptimizationInput(
+    itineraryDraftId: base.itineraryDraftId,
+    planningMethod: base.planningMethod,
+    selectedDestinationUuids: base.selectedDestinationUuids,
+    destinationEndpoints: base.destinationEndpoints,
+    tripConfiguration: TripConfiguration(
+      startDate: firstDate,
+      durationDays: 2,
+      availableHoursPerDay: 8,
+      travelMode: PreferredTravelMode.car,
+    ),
+    assignedDays: [
+      PreparedOptimizerDay(
+        dayNumber: 1,
+        itineraryDate: firstDate,
+        destinationIds: const [],
+        suppliedOrigin: origin,
+      ),
+      PreparedOptimizerDay(
+        dayNumber: 2,
+        itineraryDate: secondDate,
+        destinationIds: const [],
+        suppliedOrigin: origin,
+      ),
+    ],
+    suppliedOrigins: base.suppliedOrigins,
+    commitmentEndpoints: base.commitmentEndpoints,
+    travelMode: base.travelMode,
+    routeMatrix: base.routeMatrix,
+    visitDurationEvidence: base.visitDurationEvidence,
+    mandatoryCostEvidence: base.mandatoryCostEvidence,
+    preBookedSnapshots: base.preBookedSnapshots,
+    requiredTransfers: base.requiredTransfers,
+    assessmentContextId: base.assessmentContextId,
+    diagnostics: base.diagnostics,
   );
 }
 

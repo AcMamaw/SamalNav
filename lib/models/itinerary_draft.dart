@@ -78,6 +78,10 @@ class TripConfiguration {
   final DateTime? startDate;
   final int durationDays;
   final int availableHoursPerDay;
+
+  /// Optional explicit daily clock start, minutes after local midnight.
+  /// Null means the clock start is unknown; it is never inferred from capacity.
+  final int? dailyStartMinute;
   final double? budgetMinimum;
   final double? budgetMaximum;
   final BudgetBasis? budgetBasis;
@@ -93,6 +97,7 @@ class TripConfiguration {
     this.startDate,
     required this.durationDays,
     required this.availableHoursPerDay,
+    this.dailyStartMinute,
     this.budgetMinimum,
     this.budgetMaximum,
     this.budgetBasis,
@@ -123,6 +128,10 @@ class TripConfiguration {
     }
     if (availableHoursPerDay < 1 || availableHoursPerDay > 24) {
       errors.add('Available hours must be between 1 and 24 per day.');
+    }
+    if (dailyStartMinute != null &&
+        (dailyStartMinute! < 0 || dailyStartMinute! >= 1440)) {
+      errors.add('Daily start time must be within the local calendar day.');
     }
     if (budgetMinimum != null &&
         (!budgetMinimum!.isFinite || budgetMinimum! < 0)) {
@@ -262,6 +271,32 @@ class DraftStop {
        selectedActivityIds = List.unmodifiable(selectedActivityIds);
 }
 
+/// A completion explicitly reported by the tourist for an accepted visit.
+/// Times are actual values entered or confirmed by the tourist; planned times
+/// are never copied into this record.
+class TouristCompletedStop {
+  final String destinationId;
+  final int assignedDay;
+  final DateTime actualStartedAt;
+  final DateTime actualCompletedAt;
+  final String sourceReference;
+
+  const TouristCompletedStop({
+    required this.destinationId,
+    required this.assignedDay,
+    required this.actualStartedAt,
+    required this.actualCompletedAt,
+    required this.sourceReference,
+  });
+
+  bool sameAs(TouristCompletedStop other) =>
+      destinationId == other.destinationId &&
+      assignedDay == other.assignedDay &&
+      actualStartedAt == other.actualStartedAt &&
+      actualCompletedAt == other.actualCompletedAt &&
+      sourceReference == other.sourceReference;
+}
+
 class CircuitReference {
   final String id;
   final String name;
@@ -304,6 +339,7 @@ class ItineraryDraft {
   final CarsRunReference? carsRunReference;
   final DraftOptimizationResult? optimizationResult;
   final List<PreBookedReservation> preBookedReservations;
+  final List<TouristCompletedStop> completedStops;
 
   ItineraryDraft({
     required this.id,
@@ -315,11 +351,13 @@ class ItineraryDraft {
     required List<DraftStop> stops,
     List<CircuitReference> selectedCircuits = const [],
     List<PreBookedReservation> preBookedReservations = const [],
+    List<TouristCompletedStop> completedStops = const [],
     this.carsRunReference,
     this.optimizationResult,
   }) : stops = List.unmodifiable(stops),
        selectedCircuits = List.unmodifiable(selectedCircuits),
-       preBookedReservations = List.unmodifiable(preBookedReservations) {
+       preBookedReservations = List.unmodifiable(preBookedReservations),
+       completedStops = List.unmodifiable(completedStops) {
     if (method == PlanningMethod.manualSelection &&
         this.selectedCircuits.isNotEmpty) {
       throw ArgumentError('Manual drafts cannot contain selected circuits.');
@@ -377,6 +415,29 @@ class ItineraryDraft {
 
   DraftValidation validate() {
     final errors = <String>[...trip.validate()];
+    final completedIds = <String>{};
+    for (final completed in completedStops) {
+      if (completed.destinationId.trim().isEmpty ||
+          !completedIds.add(completed.destinationId) ||
+          completed.assignedDay < 1 ||
+          completed.assignedDay > trip.durationDays ||
+          !completed.actualStartedAt.isUtc ||
+          !completed.actualCompletedAt.isUtc ||
+          completed.actualCompletedAt.isBefore(completed.actualStartedAt) ||
+          completed.sourceReference.trim().isEmpty) {
+        errors.add('Tourist-reported completed-stop evidence is invalid.');
+      }
+      if (!stops.any(
+        (stop) =>
+            stop.destinationId == completed.destinationId &&
+            (stop.assignedDay ?? (trip.durationDays == 1 ? 1 : null)) ==
+                completed.assignedDay,
+      )) {
+        errors.add(
+          'Completed-stop evidence must match a retained accepted destination and day.',
+        );
+      }
+    }
     final reservationIds = <String>{};
     for (final reservation in preBookedReservations) {
       errors.addAll(reservation.validate());
@@ -492,6 +553,7 @@ class ItineraryDraft {
       stops: stops,
       selectedCircuits: selectedCircuits,
       preBookedReservations: updated,
+      completedStops: completedStops,
       carsRunReference: carsRunReference,
       // A changed commitment invalidates the previous assessment.
       optimizationResult: null,
@@ -550,9 +612,63 @@ class ItineraryDraft {
     stops: stops,
     selectedCircuits: selectedCircuits,
     preBookedReservations: reservations,
+    completedStops: completedStops,
     carsRunReference: carsRunReference,
     optimizationResult: optimizationResult,
   );
+
+  ItineraryDraft recordCompletedStop({
+    required String destinationId,
+    required int assignedDay,
+    required DateTime actualStartedAt,
+    required DateTime actualCompletedAt,
+    required String sourceReference,
+    DateTime? recordedAt,
+  }) {
+    if (stage != DraftStage.itineraryReview) {
+      throw StateError('Only an accepted itinerary can record completion.');
+    }
+    final stop = stops
+        .where((item) => item.destinationId == destinationId && item.isIncluded)
+        .firstOrNull;
+    final acceptedDay =
+        stop?.assignedDay ?? (trip.durationDays == 1 ? 1 : null);
+    if (stop == null || acceptedDay != assignedDay) {
+      throw ArgumentError('Completion must match an accepted visit and day.');
+    }
+    if (!actualStartedAt.isUtc ||
+        !actualCompletedAt.isUtc ||
+        actualCompletedAt.isBefore(actualStartedAt) ||
+        sourceReference.trim().isEmpty) {
+      throw ArgumentError('Actual completion evidence is invalid.');
+    }
+    if (completedStops.any((item) => item.destinationId == destinationId)) {
+      return this;
+    }
+    return ItineraryDraft(
+      id: id,
+      method: method,
+      stage: stage,
+      createdAt: createdAt,
+      updatedAt: (recordedAt ?? DateTime.now()).toUtc(),
+      trip: trip,
+      stops: stops,
+      selectedCircuits: selectedCircuits,
+      preBookedReservations: preBookedReservations,
+      completedStops: [
+        ...completedStops,
+        TouristCompletedStop(
+          destinationId: destinationId,
+          assignedDay: assignedDay,
+          actualStartedAt: actualStartedAt,
+          actualCompletedAt: actualCompletedAt,
+          sourceReference: sourceReference.trim(),
+        ),
+      ],
+      carsRunReference: carsRunReference,
+      optimizationResult: optimizationResult,
+    );
+  }
 
   static void _requireValidReservation(PreBookedReservation reservation) {
     final errors = reservation.validate();
@@ -615,6 +731,7 @@ class ItineraryDraft {
       stops: stops,
       selectedCircuits: selectedCircuits,
       preBookedReservations: preBookedReservations,
+      completedStops: completedStops,
       carsRunReference: carsRunReference,
       optimizationResult: switch (next) {
         DraftStage.optimizationResults => result,

@@ -14,6 +14,7 @@ import '../../services/tourist_planning_profile_service.dart';
 import '../../services/establishment_directory_repository.dart';
 import '../../widgets/destination_review_section.dart';
 import 'system_generated_planning_page.dart';
+import 'local_accepted_itinerary_review_page.dart';
 import 'pre_booked_reservations_page.dart';
 import 'establishment_directory_page.dart';
 import 'circuit_based_planning_page.dart';
@@ -34,6 +35,7 @@ class PlanPage extends StatefulWidget {
   final TouristPlanningProfileService? touristPlanningProfileService;
   final EstablishmentDirectoryRepository establishmentDirectoryRepository;
   final QualifiedMogaWorkflowService? qualifiedMogaWorkflow;
+  final TripConfiguration? initialTrip;
 
   const PlanPage({
     super.key,
@@ -46,6 +48,7 @@ class PlanPage extends StatefulWidget {
     this.establishmentDirectoryRepository =
         const UnconfiguredEstablishmentDirectoryRepository(),
     this.qualifiedMogaWorkflow,
+    this.initialTrip,
   });
 
   @override
@@ -65,6 +68,14 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
     DateTime.now(),
   ).add(const Duration(days: 2));
   int _availableHoursPerDay = 9;
+  TimeOfDay? _dailyStartTime;
+  final TextEditingController _dailyStartController = TextEditingController();
+  final TextEditingController _budgetMaximumController =
+      TextEditingController();
+  final TextEditingController _budgetMinimumController =
+      TextEditingController();
+  final TextEditingController _budgetCurrencyController =
+      TextEditingController();
   final TextEditingController _groupSizeController = TextEditingController();
   final TextEditingController _childrenController = TextEditingController();
   final TextEditingController _eldersController = TextEditingController();
@@ -73,6 +84,7 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
   final TextEditingController _originLongitudeController =
       TextEditingController();
   PreferredTravelMode? _travelMode;
+  BudgetBasis? _budgetBasis;
   ItineraryDraft? _manualDraft;
   ItineraryDraft? _pendingSystemGeneratedDraft;
 
@@ -102,6 +114,38 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
+    final initialTrip = widget.initialTrip;
+    if (initialTrip != null) {
+      _selectedDate = _calendarDate(initialTrip.startDate ?? DateTime.now());
+      _endDate = _selectedDate.add(
+        Duration(days: initialTrip.durationDays.clamp(1, 30) - 1),
+      );
+      _isDayTour = initialTrip.durationDays == 1;
+      _availableHoursPerDay = initialTrip.availableHoursPerDay;
+      _dailyStartTime = initialTrip.dailyStartMinute == null
+          ? null
+          : TimeOfDay(
+              hour: initialTrip.dailyStartMinute! ~/ 60,
+              minute: initialTrip.dailyStartMinute! % 60,
+            );
+      _dailyStartController.text = initialTrip.dailyStartMinute == null
+          ? ''
+          : '${(initialTrip.dailyStartMinute! ~/ 60).toString().padLeft(2, '0')}:${(initialTrip.dailyStartMinute! % 60).toString().padLeft(2, '0')}';
+      _originLatitudeController.text =
+          initialTrip.origin?.latitude.toString() ?? '';
+      _originLongitudeController.text =
+          initialTrip.origin?.longitude.toString() ?? '';
+      _travelMode = initialTrip.travelMode;
+      _budgetMaximumController.text =
+          initialTrip.budgetMaximum?.toString() ?? '';
+      _budgetMinimumController.text =
+          initialTrip.budgetMinimum?.toString() ?? '';
+      _budgetCurrencyController.text = initialTrip.currency ?? '';
+      _budgetBasis = initialTrip.budgetBasis;
+      _groupSizeController.text = initialTrip.totalGroupSize?.toString() ?? '';
+      _childrenController.text = initialTrip.childrenCount?.toString() ?? '';
+      _eldersController.text = initialTrip.eldersCount?.toString() ?? '';
+    }
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1400),
@@ -236,6 +280,10 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
     _eldersController.dispose();
     _originLatitudeController.dispose();
     _originLongitudeController.dispose();
+    _dailyStartController.dispose();
+    _budgetMaximumController.dispose();
+    _budgetMinimumController.dispose();
+    _budgetCurrencyController.dispose();
     super.dispose();
   }
 
@@ -347,15 +395,60 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
       }
     }
 
+    var dailyStartMinute = _dailyStartTime == null
+        ? null
+        : _dailyStartTime!.hour * 60 + _dailyStartTime!.minute;
+    final dailyStartText = _dailyStartController.text.trim();
+    if (dailyStartText.isNotEmpty) {
+      final match = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(dailyStartText);
+      final hour = match == null ? null : int.tryParse(match.group(1)!);
+      final minute = match == null ? null : int.tryParse(match.group(2)!);
+      if (hour == null || minute == null || hour > 23 || minute > 59) {
+        errors.add('Daily start time must use 24-hour HH:mm format.');
+      } else {
+        dailyStartMinute = hour * 60 + minute;
+      }
+    }
+
     final existingTrip = _manualDraft?.trip;
+    final minimumBudgetText = _budgetMinimumController.text.trim();
+    final minimumBudget = minimumBudgetText.isEmpty
+        ? existingTrip?.budgetMinimum
+        : double.tryParse(minimumBudgetText);
+    if (minimumBudgetText.isNotEmpty &&
+        (minimumBudget == null ||
+            !minimumBudget.isFinite ||
+            minimumBudget < 0)) {
+      errors.add('Minimum budget must be a finite nonnegative amount.');
+    }
+    final maximumBudgetText = _budgetMaximumController.text.trim();
+    final maximumBudget = maximumBudgetText.isEmpty
+        ? existingTrip?.budgetMaximum
+        : double.tryParse(maximumBudgetText);
+    if (maximumBudgetText.isNotEmpty &&
+        (maximumBudget == null ||
+            !maximumBudget.isFinite ||
+            maximumBudget < 0)) {
+      errors.add('Maximum budget must be a finite nonnegative amount.');
+    }
+    final currencyText = _budgetCurrencyController.text.trim();
+    final currency = currencyText.isEmpty
+        ? existingTrip?.currency
+        : currencyText;
+    final budgetBasis = _budgetBasis ?? existingTrip?.budgetBasis;
+    if (maximumBudgetText.isNotEmpty &&
+        (currency == null || currency.isEmpty || budgetBasis == null)) {
+      errors.add('A budget currency and basis are required with a maximum.');
+    }
     final trip = TripConfiguration(
       startDate: _selectedDate,
       durationDays: _isDayTour ? 1 : _tripDays,
       availableHoursPerDay: _availableHoursPerDay,
-      budgetMinimum: existingTrip?.budgetMinimum,
-      budgetMaximum: existingTrip?.budgetMaximum,
-      budgetBasis: existingTrip?.budgetBasis,
-      currency: existingTrip?.currency,
+      dailyStartMinute: dailyStartMinute,
+      budgetMinimum: minimumBudget,
+      budgetMaximum: maximumBudget,
+      budgetBasis: budgetBasis,
+      currency: currency,
       totalGroupSize: groupSize,
       childrenCount: children,
       eldersCount: elders,
@@ -397,11 +490,14 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
       if (!mounted || reservations == null) return;
       final reviewedDraft = draft.withPreBookedReservations(reservations);
       setState(() => _manualDraft = reviewedDraft);
-      await showDialog<void>(
+      final shouldOptimize = await showDialog<bool>(
         context: context,
         builder: (dialogContext) =>
             _buildDraftReviewDialog(dialogContext, reviewedDraft),
       );
+      if (shouldOptimize == true && mounted) {
+        await _optimizeManualDraft(reviewedDraft);
+      }
     } on Object catch (error) {
       _showPlanningMessage('Could not prepare this draft: $error');
     }
@@ -504,6 +600,9 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
                 '${draft.trip.durationDays} day(s) · ${draft.trip.availableHoursPerDay} available hours per day',
               ),
               Text(
+                'Daily clock start: ${draft.trip.dailyStartMinute == null ? 'unavailable' : '${(draft.trip.dailyStartMinute! ~/ 60).toString().padLeft(2, '0')}:${(draft.trip.dailyStartMinute! % 60).toString().padLeft(2, '0')}'}',
+              ),
+              Text(
                 'Dates: ${_formatDate(_selectedDate)} – ${_formatDate(_selectedDate.add(Duration(days: draft.trip.durationDays - 1)))}',
               ),
               if (draft.trip.adultsCount != null)
@@ -561,13 +660,17 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
                     isThreeLine: true,
                   ),
                 const SizedBox(height: 8),
-                const Text(
-                  'The current MO-GA does not account for these schedules. This reservation-bearing draft can be saved and reviewed, but it cannot be optimized until reservation-aware optimization is implemented.',
+                Text(
+                  widget.qualifiedMogaWorkflow == null
+                      ? 'Qualified optimization is unavailable until route and schedule evidence is configured. The arrangements remain in this draft.'
+                      : 'The injected qualified workflow will assess these protected arrangements together with the selected destinations. Missing evidence remains explicit.',
                 ),
                 const SizedBox(height: 8),
               ],
-              const Text(
-                'MO-GA uses the existing coordinate-based distance estimate and average speed. Trip origin and travel mode are retained in this draft but are not used for route calculation.',
+              Text(
+                widget.qualifiedMogaWorkflow == null
+                    ? 'Qualified route evidence is not configured. No geometric route substitute will be used.'
+                    : 'Route and schedule evidence will be prepared by the qualified workflow before optimization.',
               ),
               const SizedBox(height: 8),
               const Text(
@@ -589,15 +692,15 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
           label: const Text('Save on this device'),
         ),
         FilledButton.icon(
-          onPressed: draft.preBookedReservations.isNotEmpty
+          onPressed:
+              draft.preBookedReservations.isNotEmpty &&
+                  widget.qualifiedMogaWorkflow == null
               ? null
-              : () {
-                  Navigator.of(dialogContext).pop();
-                  _optimizeManualDraft(draft);
-                },
+              : () => Navigator.of(dialogContext).pop(true),
           icon: const Icon(Icons.auto_awesome),
           label: Text(
-            draft.preBookedReservations.isNotEmpty
+            draft.preBookedReservations.isNotEmpty &&
+                    widget.qualifiedMogaWorkflow == null
                 ? 'Optimization unavailable with reservations'
                 : 'Optimize with MO-GA',
           ),
@@ -675,6 +778,69 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
     }
   }
 
+  Future<void> _openAcceptedItineraries() async {
+    try {
+      final records = (await _localDraftStore()).readAcceptedItineraries();
+      if (!mounted) return;
+      final selected = await showDialog<LocalAcceptedItineraryRecord>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Accepted itineraries on this device'),
+          content: SizedBox(
+            width: 480,
+            height: 320,
+            child: records.isEmpty
+                ? const Center(
+                    child: Text('No accepted local itineraries yet.'),
+                  )
+                : ListView.separated(
+                    itemCount: records.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (context, index) {
+                      final record = records[index];
+                      final names = record.draft.stops
+                          .where((stop) => stop.isIncluded)
+                          .map((stop) => stop.destination.name)
+                          .take(2)
+                          .join(', ');
+                      return ListTile(
+                        key: Key('local_accepted_itinerary_${record.id}'),
+                        title: Text(
+                          names.isEmpty ? 'Accepted itinerary' : names,
+                        ),
+                        subtitle: Text(
+                          'Accepted locally · historical evidence · ${record.acceptedAt.toLocal()}',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.of(dialogContext).pop(record),
+                      );
+                    },
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+      if (selected != null && mounted) {
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => LocalAcceptedItineraryReviewPage(
+              record: selected,
+              qualifiedWorkflow: widget.qualifiedMogaWorkflow,
+              localDraftStore: widget.localDraftStore,
+            ),
+          ),
+        );
+      }
+    } on Object catch (error) {
+      _showPlanningMessage('Could not open accepted local itineraries: $error');
+    }
+  }
+
   void _restoreLocalDraft(ItineraryDraft draft) {
     if (draft.method == PlanningMethod.circuitBased) {
       _openCircuitBasedPlanning(initialDraft: draft);
@@ -733,6 +899,15 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
       _selectedDate = _calendarDate(draft.trip.startDate ?? DateTime.now());
       _endDate = _selectedDate.add(Duration(days: days - 1));
       _availableHoursPerDay = draft.trip.availableHoursPerDay;
+      _dailyStartTime = draft.trip.dailyStartMinute == null
+          ? null
+          : TimeOfDay(
+              hour: draft.trip.dailyStartMinute! ~/ 60,
+              minute: draft.trip.dailyStartMinute! % 60,
+            );
+      _dailyStartController.text = draft.trip.dailyStartMinute == null
+          ? ''
+          : '${(draft.trip.dailyStartMinute! ~/ 60).toString().padLeft(2, '0')}:${(draft.trip.dailyStartMinute! % 60).toString().padLeft(2, '0')}';
       _groupSizeController.text = draft.trip.totalGroupSize?.toString() ?? '';
       _childrenController.text = draft.trip.childrenCount?.toString() ?? '';
       _eldersController.text = draft.trip.eldersCount?.toString() ?? '';
@@ -741,6 +916,12 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
       _originLongitudeController.text =
           draft.trip.origin?.longitude.toString() ?? '';
       _travelMode = draft.trip.travelMode;
+      _budgetBasis = draft.trip.budgetBasis;
+      _budgetMinimumController.text =
+          draft.trip.budgetMinimum?.toString() ?? '';
+      _budgetMaximumController.text =
+          draft.trip.budgetMaximum?.toString() ?? '';
+      _budgetCurrencyController.text = draft.trip.currency ?? '';
       _selectedDestinations
         ..clear()
         ..addAll(days == 1 ? ids : const <String>{});
@@ -963,11 +1144,22 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
                   const SizedBox(height: 12),
                   Align(
                     alignment: Alignment.centerRight,
-                    child: OutlinedButton.icon(
-                      key: const Key('open_local_drafts'),
-                      onPressed: _openLocalDrafts,
-                      icon: const Icon(Icons.folder_open_outlined),
-                      label: const Text('On-device drafts'),
+                    child: Wrap(
+                      spacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          key: const Key('open_local_drafts'),
+                          onPressed: _openLocalDrafts,
+                          icon: const Icon(Icons.folder_open_outlined),
+                          label: const Text('On-device drafts'),
+                        ),
+                        OutlinedButton.icon(
+                          key: const Key('open_local_accepted_itineraries'),
+                          onPressed: _openAcceptedItineraries,
+                          icon: const Icon(Icons.task_alt_outlined),
+                          label: const Text('Accepted itineraries'),
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -1290,6 +1482,7 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           children: [
             DropdownButtonFormField<int>(
+              key: const Key('daily_capacity_hours'),
               initialValue: _availableHoursPerDay,
               decoration: const InputDecoration(
                 labelText: 'Available hours per day',
@@ -1303,6 +1496,60 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
                   setState(() => _availableHoursPerDay = value);
                 }
               },
+            ),
+            const SizedBox(height: 8),
+            ListTile(
+              key: const Key('trip_daily_start_time'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Daily clock start (optional)'),
+              subtitle: Text(
+                _dailyStartTime == null
+                    ? 'Not supplied; available hours do not imply a start time.'
+                    : _dailyStartTime!.format(context),
+              ),
+              trailing: Wrap(
+                children: [
+                  if (_dailyStartTime != null)
+                    IconButton(
+                      key: const Key('clear_daily_start_time'),
+                      tooltip: 'Clear daily start time',
+                      onPressed: () => setState(() {
+                        _dailyStartTime = null;
+                        _dailyStartController.clear();
+                      }),
+                      icon: const Icon(Icons.clear),
+                    ),
+                  IconButton(
+                    key: const Key('select_daily_start_time'),
+                    tooltip: 'Select daily start time',
+                    onPressed: () async {
+                      final selected = await showTimePicker(
+                        context: context,
+                        initialTime: _dailyStartTime ?? TimeOfDay.now(),
+                      );
+                      if (selected != null && mounted) {
+                        setState(() {
+                          _dailyStartTime = selected;
+                          _dailyStartController.text =
+                              '${selected.hour.toString().padLeft(2, '0')}:${selected.minute.toString().padLeft(2, '0')}';
+                        });
+                      }
+                    },
+                    icon: const Icon(Icons.schedule),
+                  ),
+                ],
+              ),
+            ),
+            TextField(
+              key: const Key('daily_start_time_input'),
+              controller: _dailyStartController,
+              keyboardType: TextInputType.datetime,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                labelText: 'Daily start time (24-hour HH:mm, optional)',
+                helperText:
+                    'Leave blank if unknown. Available hours do not imply a clock time.',
+              ),
             ),
             const SizedBox(height: 12),
             const Align(
@@ -1348,6 +1595,7 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
               ),
             const SizedBox(height: 12),
             DropdownButtonFormField<PreferredTravelMode?>(
+              key: const Key('trip_travel_mode'),
               initialValue: _travelMode,
               decoration: const InputDecoration(
                 labelText: 'Preferred travel mode (optional)',
@@ -1361,6 +1609,60 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
                   DropdownMenuItem(value: mode, child: Text(mode.value)),
               ],
               onChanged: (value) => setState(() => _travelMode = value),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('trip_budget_minimum'),
+              controller: _budgetMinimumController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Minimum budget (optional)',
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const Key('trip_budget_maximum'),
+              controller: _budgetMaximumController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Maximum budget (optional)',
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const Key('trip_budget_currency'),
+              controller: _budgetCurrencyController,
+              textCapitalization: TextCapitalization.characters,
+              decoration: const InputDecoration(
+                labelText: 'Budget currency (required with maximum)',
+              ),
+            ),
+            const SizedBox(height: 8),
+            DropdownButtonFormField<BudgetBasis?>(
+              key: const Key('trip_budget_basis'),
+              initialValue: _budgetBasis,
+              decoration: const InputDecoration(
+                labelText: 'Budget basis (required with maximum)',
+              ),
+              items: const [
+                DropdownMenuItem<BudgetBasis?>(
+                  value: null,
+                  child: Text('Not specified'),
+                ),
+                DropdownMenuItem(
+                  value: BudgetBasis.totalGroup,
+                  child: Text('Total group'),
+                ),
+                DropdownMenuItem(
+                  value: BudgetBasis.perPerson,
+                  child: Text('Per person'),
+                ),
+              ],
+              onChanged: (value) => setState(() => _budgetBasis = value),
             ),
             const SizedBox(height: 12),
             const Align(
@@ -1381,15 +1683,17 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
               children: [
                 Expanded(
                   child: _coordinateField(
-                    'Latitude',
-                    _originLatitudeController,
+                    key: const Key('trip_origin_latitude'),
+                    label: 'Latitude',
+                    controller: _originLatitudeController,
                   ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: _coordinateField(
-                    'Longitude',
-                    _originLongitudeController,
+                    key: const Key('trip_origin_longitude'),
+                    label: 'Longitude',
+                    controller: _originLongitudeController,
                   ),
                 ),
                 IconButton(
@@ -1416,15 +1720,19 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
         decoration: InputDecoration(labelText: label, isDense: true),
       );
 
-  Widget _coordinateField(String label, TextEditingController controller) =>
-      TextField(
-        controller: controller,
-        keyboardType: const TextInputType.numberWithOptions(
-          decimal: true,
-          signed: true,
-        ),
-        decoration: InputDecoration(labelText: label, isDense: true),
-      );
+  Widget _coordinateField({
+    Key? key,
+    required String label,
+    required TextEditingController controller,
+  }) => TextField(
+    key: key,
+    controller: controller,
+    keyboardType: const TextInputType.numberWithOptions(
+      decimal: true,
+      signed: true,
+    ),
+    decoration: InputDecoration(labelText: label, isDense: true),
+  );
 
   Widget _dateChip({
     Key? key,
@@ -1951,118 +2259,121 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
       );
     }
 
+    Widget buildDestinationRow(int listIdx) {
+      final i = indices[listIdx];
+      final dest = _samalDestinations[i];
+      final selected = isSelected(i);
+      final dimmed = dimmedIndices.contains(i) && !selected;
+      final gradient = _catGradient(dest.category);
+      final schedule = timeSchedule?[i];
+      final hasTime =
+          schedule != null &&
+          (schedule.arrival != null || schedule.departure != null);
+
+      return AnimatedOpacity(
+        duration: const Duration(milliseconds: 250),
+        opacity: dimmed ? 0.45 : 1.0,
+        child: Column(
+          children: [
+            _DestinationPictureCard(
+              quickToggleKey: Key(
+                'manual_destination_toggle_${_records[i].id}',
+              ),
+              name: dest.name,
+              location: dest.location,
+              visitHours: dest.visitHours,
+              icon: _catIcon(dest.category),
+              gradient: gradient,
+              isSelected: selected,
+              onTap: () => _openDetailSheet(
+                i,
+                isSelected: selected,
+                onToggle: () => onToggle(i),
+              ),
+              onQuickToggle: () => onToggle(i),
+              imageUrl: _getDestinationImageUrl(dest.name),
+            ),
+            // Time scheduling row — only shows when selected
+            if (selected && onSetTime != null)
+              AnimatedSize(
+                duration: const Duration(milliseconds: 300),
+                curve: Curves.easeOutCubic,
+                child: Container(
+                  margin: const EdgeInsets.only(top: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _P.iceBlue,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: _P.blue.withValues(alpha: 0.15)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.schedule_rounded,
+                        color: _P.blue,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: hasTime
+                            ? Text(
+                                '${_formatTimeOfDay(schedule.arrival)} → ${_formatTimeOfDay(schedule.departure)}',
+                                style: const TextStyle(
+                                  color: _P.deepNavy,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              )
+                            : const Text(
+                                'No time set yet',
+                                style: TextStyle(
+                                  color: _P.inkSoft,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                      ),
+                      GestureDetector(
+                        onTap: () => onSetTime(i),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [_P.blue, _P.deepNavy],
+                            ),
+                            borderRadius: BorderRadius.circular(50),
+                          ),
+                          child: Text(
+                            hasTime ? 'Edit' : 'Set Time',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+
     return ListView.separated(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       itemCount: indices.length,
       separatorBuilder: (_, _) => const SizedBox(height: 10),
-      itemBuilder: (_, listIdx) {
-        final i = indices[listIdx];
-        final dest = _samalDestinations[i];
-        final selected = isSelected(i);
-        final dimmed = dimmedIndices.contains(i) && !selected;
-        final gradient = _catGradient(dest.category);
-        final schedule = timeSchedule?[i];
-        final hasTime =
-            schedule != null &&
-            (schedule.arrival != null || schedule.departure != null);
-
-        return AnimatedOpacity(
-          duration: const Duration(milliseconds: 250),
-          opacity: dimmed ? 0.45 : 1.0,
-          child: Column(
-            children: [
-              _DestinationPictureCard(
-                name: dest.name,
-                location: dest.location,
-                visitHours: dest.visitHours,
-                icon: _catIcon(dest.category),
-                gradient: gradient,
-                isSelected: selected,
-                onTap: () => _openDetailSheet(
-                  i,
-                  isSelected: selected,
-                  onToggle: () => onToggle(i),
-                ),
-                onQuickToggle: () => onToggle(i),
-                imageUrl: _getDestinationImageUrl(dest.name),
-              ),
-              // Time scheduling row — only shows when selected
-              if (selected && onSetTime != null)
-                AnimatedSize(
-                  duration: const Duration(milliseconds: 300),
-                  curve: Curves.easeOutCubic,
-                  child: Container(
-                    margin: const EdgeInsets.only(top: 6),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _P.iceBlue,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: _P.blue.withValues(alpha: 0.15),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.schedule_rounded,
-                          color: _P.blue,
-                          size: 18,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: hasTime
-                              ? Text(
-                                  '${_formatTimeOfDay(schedule.arrival)} → ${_formatTimeOfDay(schedule.departure)}',
-                                  style: const TextStyle(
-                                    color: _P.deepNavy,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                )
-                              : const Text(
-                                  'No time set yet',
-                                  style: TextStyle(
-                                    color: _P.inkSoft,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                        ),
-                        GestureDetector(
-                          onTap: () => onSetTime(i),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                colors: [_P.blue, _P.deepNavy],
-                              ),
-                              borderRadius: BorderRadius.circular(50),
-                            ),
-                            child: Text(
-                              hasTime ? 'Edit' : 'Set Time',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        );
-      },
+      itemBuilder: (_, listIdx) => buildDestinationRow(listIdx),
     );
   }
 
@@ -2401,6 +2712,7 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
         : _dayDestinations.any((s) => s.isNotEmpty);
 
     return _Tappable(
+      key: const Key('review_manual_draft'),
       onTap: hasSelection ? _optimize : null,
       child: AnimatedBuilder(
         animation: _pulseController,
@@ -2460,6 +2772,7 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
 // ═══════════════════════════════════════════════════════════════════
 
 class _DestinationPictureCard extends StatelessWidget {
+  final Key? quickToggleKey;
   final String name;
   final String location;
   final double visitHours;
@@ -2471,6 +2784,7 @@ class _DestinationPictureCard extends StatelessWidget {
   final String imageUrl;
 
   const _DestinationPictureCard({
+    this.quickToggleKey,
     required this.name,
     required this.location,
     required this.visitHours,
@@ -2545,6 +2859,8 @@ class _DestinationPictureCard extends StatelessWidget {
                   top: 10,
                   right: 10,
                   child: GestureDetector(
+                    key: quickToggleKey,
+                    behavior: HitTestBehavior.opaque,
                     onTap: onQuickToggle,
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 200),

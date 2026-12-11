@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:samal_nav/algorithms/manual_selection_workflow.dart';
+import 'package:samal_nav/algorithms/qualified_moga_optimizer.dart';
 import 'package:samal_nav/models/destination_record.dart';
 import 'package:samal_nav/models/draft_persistence_status.dart';
 import 'package:samal_nav/models/itinerary_draft.dart';
@@ -170,6 +171,84 @@ void main() {
       );
     },
   );
+
+  test(
+    'accepted qualified result persists and restores as historical data',
+    () async {
+      final accepted = _acceptedQualifiedDraft();
+      await store.saveAcceptedItinerary(
+        accepted,
+        approvedAt: DateTime.utc(2026, 2, 3, 12),
+      );
+      await draftBox.close();
+
+      draftBox = await Hive.openBox<String>(LocalItineraryDraftStore.boxName);
+      store = LocalItineraryDraftStore(box: draftBox, ownerId: 'test-tourist');
+      final restored = store.readAcceptedItineraries();
+
+      expect(restored, hasLength(1));
+      expect(restored.single.draft.id, accepted.id);
+      expect(restored.single.draft.stage, DraftStage.itineraryReview);
+      expect(restored.single.acceptedAt, DateTime.utc(2026, 2, 3, 12));
+      expect(restored.single.qualifiedResult['feasibility'], 'feasible');
+      expect(
+        restored.single.qualifiedResult['routeProviderIdentifier'],
+        'fixture-router',
+      );
+      final candidate =
+          restored.single.qualifiedResult['selectedCandidate']
+              as Map<String, dynamic>;
+      expect(candidate['objectives']['totalDistanceKm'], 17);
+      expect(candidate['days'], hasLength(2));
+      expect(restored.single.draft.stops.map((stop) => stop.assignedDay), [
+        1,
+        2,
+      ]);
+      expect(restored.single.draft.preBookedReservations, hasLength(2));
+      final anotherAccount = LocalItineraryDraftStore(
+        box: draftBox,
+        ownerId: 'different-tourist',
+      );
+      expect(anotherAccount.readAcceptedItineraries(), isEmpty);
+    },
+  );
+
+  test('accepted records reject unaccepted and non-feasible results', () async {
+    final draft = _draft();
+    await expectLater(store.saveAcceptedItinerary(draft), throwsStateError);
+  });
+
+  test('accepted revision compare-and-save rejects stale proposals', () async {
+    final accepted = _acceptedQualifiedDraft();
+    await store.saveAcceptedItinerary(
+      accepted,
+      approvedAt: DateTime.utc(2026, 12, 10, 1),
+    );
+    final original = store.readAcceptedItineraries().single;
+
+    final newer = _acceptedDraftAt(
+      accepted,
+      updatedAt: DateTime.utc(2026, 12, 10, 2),
+    );
+    await store.saveAcceptedItinerary(
+      newer,
+      approvedAt: DateTime.utc(2026, 12, 10, 2),
+      expectedCurrentRevision: original.revision,
+    );
+    final current = store.readAcceptedItineraries().first;
+    expect(current.revision, isNot(original.revision));
+
+    await expectLater(
+      store.saveAcceptedItinerary(
+        _acceptedDraftAt(accepted, updatedAt: DateTime.utc(2026, 12, 10, 3)),
+        approvedAt: DateTime.utc(2026, 12, 10, 3),
+        expectedCurrentRevision: original.revision,
+      ),
+      throwsStateError,
+    );
+    expect(store.readAcceptedItineraries().first.revision, current.revision);
+    expect(store.readAcceptedItineraries(), hasLength(2));
+  });
 
   test(
     'editing and saving replaces the same draft without losing stop metadata',
@@ -487,6 +566,39 @@ void main() {
     },
   );
 
+  test(
+    'session-bound owner rejects writes after account switch without deleting history',
+    () async {
+      final privateDraft = _draft().addPreBookedReservation(
+        _reservation('session-bound'),
+      );
+      var activeAccountId = 'tourist-a';
+      final ownerA = LocalItineraryDraftStore(
+        box: draftBox,
+        ownerId: 'tourist-a',
+        activeOwnerId: () => activeAccountId,
+      );
+      await ownerA.saveDraft(privateDraft);
+
+      activeAccountId = 'tourist-b';
+      await expectLater(ownerA.saveDraft(privateDraft), throwsStateError);
+      expect(ownerA.readDraft(privateDraft.id), isNull);
+      expect(ownerA.readDrafts(), isEmpty);
+      final ownerB = LocalItineraryDraftStore(
+        box: draftBox,
+        ownerId: 'tourist-b',
+        activeOwnerId: () => activeAccountId,
+      );
+      expect(ownerB.readDraft(privateDraft.id), isNull);
+
+      activeAccountId = 'tourist-a';
+      expect(
+        ownerA.readDraft(privateDraft.id)!.preBookedReservations.single.id,
+        'session-bound',
+      );
+    },
+  );
+
   test('older draft payloads without reservations remain readable', () async {
     final saved = _draft();
     await store.saveDraft(saved);
@@ -517,6 +629,24 @@ void main() {
     expect(draftBox.isEmpty, isTrue);
   });
 }
+
+ItineraryDraft _acceptedDraftAt(
+  ItineraryDraft accepted, {
+  required DateTime updatedAt,
+}) => ItineraryDraft(
+  id: accepted.id,
+  method: accepted.method,
+  stage: accepted.stage,
+  createdAt: accepted.createdAt,
+  updatedAt: updatedAt,
+  trip: accepted.trip,
+  stops: accepted.stops,
+  selectedCircuits: accepted.selectedCircuits,
+  preBookedReservations: accepted.preBookedReservations,
+  completedStops: accepted.completedStops,
+  carsRunReference: accepted.carsRunReference,
+  optimizationResult: accepted.optimizationResult,
+);
 
 PreBookedReservation _reservation(
   String id, {
@@ -588,6 +718,104 @@ ItineraryDraft _draft({bool excludeFirstStop = false}) {
       ),
     ],
   );
+}
+
+ItineraryDraft _acceptedQualifiedDraft() {
+  var draft = _draft()
+      .addPreBookedReservation(
+        _reservation(
+          'activity-one',
+          appointmentTime: ReservationAppointmentTime(
+            startsAt: DateTime.utc(2026, 2, 10, 2),
+            suppliedAs: AppointmentTimeInputKind.endTime,
+            suppliedEndsAt: DateTime.utc(2026, 2, 10, 3),
+          ),
+        ),
+      )
+      .addPreBookedReservation(
+        _reservation('accommodation', accommodation: true),
+      );
+  final candidate = QualifiedMogaCandidate(
+    destinationIdsByDay: const {
+      1: [_idA],
+      2: [_idB],
+    },
+    objectives: const MogaObjectiveVector(
+      totalDistanceKm: 17,
+      totalTravelMinutes: 80,
+      dailyWorkloadUtilizationVariance: 0.01,
+      workloadVarianceApplicable: true,
+    ),
+    feasibility: MogaFeasibility.feasible,
+    days: [
+      QualifiedMogaDaySchedule(
+        dayNumber: 1,
+        itineraryDate: DateTime(2026, 2, 10),
+        destinationIds: const [_idA],
+        travelDistanceKm: 10,
+        travelMinutes: 50,
+        visitMinutes: 130,
+        flexibleVisitMinutes: 60,
+        protectedServiceMinutes: 70,
+        requiredWaitingMinutes: 20,
+        scheduledWorkloadMinutes: 190,
+        availableCapacityMinutes: 480,
+        remainingCapacityMinutes: 290,
+        utilization: 190 / 480,
+        stops: const [],
+        routeLegs: const [],
+        operatingHoursEvidence: const {},
+        diagnostics: const [],
+      ),
+      QualifiedMogaDaySchedule(
+        dayNumber: 2,
+        itineraryDate: DateTime(2026, 2, 11),
+        destinationIds: const [_idB],
+        travelDistanceKm: 7,
+        travelMinutes: 30,
+        visitMinutes: 155,
+        flexibleVisitMinutes: 90,
+        protectedServiceMinutes: 65,
+        requiredWaitingMinutes: 15,
+        scheduledWorkloadMinutes: 95,
+        availableCapacityMinutes: 480,
+        remainingCapacityMinutes: 385,
+        utilization: 95 / 480,
+        stops: const [],
+        routeLegs: const [],
+        operatingHoursEvidence: const {},
+        diagnostics: const [],
+      ),
+    ],
+    constraints: const [],
+    paretoFront: 0,
+    qualifiedMandatoryCostTotal: 1750,
+    mandatoryCostCurrency: 'PHP',
+    mandatoryCostBudgetBasis: BudgetBasis.totalGroup,
+    effectiveMaximumBudget: 1800,
+  );
+  final result = QualifiedMogaOptimizationResult(
+    itineraryDraftId: draft.id,
+    planningMethod: draft.method,
+    selectedDestinationIds: const [_idA, _idB],
+    preservedPreBookedSnapshots: draft.preBookedReservations,
+    feasibility: MogaFeasibility.feasible,
+    selectedFeasibleCandidate: candidate,
+    reviewableIndeterminateCandidate: null,
+    evaluatedCandidates: [candidate],
+    feasibleParetoFront: [candidate],
+    selectionPolicy: 'time-first test fixture',
+    searchLimitation: 'Synthetic fixture only.',
+    populationSize: 4,
+    generations: 1,
+    randomSeed: 7,
+    routeProviderIdentifier: 'fixture-router',
+    preparedRouteCount: 4,
+  );
+  draft = draft.transitionTo(DraftStage.readyForOptimization);
+  draft = draft.transitionTo(DraftStage.optimizing);
+  draft = draft.transitionTo(DraftStage.optimizationResults, result: result);
+  return draft.transitionTo(DraftStage.itineraryReview);
 }
 
 TripConfiguration _trip({

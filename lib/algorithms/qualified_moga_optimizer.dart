@@ -4,6 +4,7 @@ import '../models/itinerary_draft.dart';
 import '../models/pre_booked_reservation.dart';
 import 'cars_available_time_evidence.dart';
 import 'cars_budget_assessment.dart';
+import 'cars_rating_budget_time_recommendation_adapter.dart';
 import 'prepared_moga_route_input.dart';
 import 'reservation_aware_moga_scheduler.dart';
 
@@ -177,6 +178,8 @@ class QualifiedMogaDaySchedule {
   final double? travelDistanceKm;
   final double? travelMinutes;
   final double? visitMinutes;
+  final double? flexibleVisitMinutes;
+  final double? protectedServiceMinutes;
   final double? requiredWaitingMinutes;
   final double? scheduledWorkloadMinutes;
   final double? availableCapacityMinutes;
@@ -185,6 +188,8 @@ class QualifiedMogaDaySchedule {
   final List<QualifiedMogaStopSchedule> stops;
   final List<PreparedRouteEvidence> routeLegs;
   final List<ProtectedCommitmentSchedule> protectedCommitments;
+  final List<ProtectedAccommodationEventSchedule> accommodationEvents;
+  final List<OvernightMovementSchedule> overnightMovements;
   final Map<String, QualifiedOperatingHoursEvidence> operatingHoursEvidence;
   final List<MogaConstraintDiagnostic> diagnostics;
 
@@ -195,6 +200,8 @@ class QualifiedMogaDaySchedule {
     required this.travelDistanceKm,
     required this.travelMinutes,
     required this.visitMinutes,
+    this.flexibleVisitMinutes,
+    this.protectedServiceMinutes,
     required this.requiredWaitingMinutes,
     required this.scheduledWorkloadMinutes,
     required this.availableCapacityMinutes,
@@ -203,6 +210,8 @@ class QualifiedMogaDaySchedule {
     required List<QualifiedMogaStopSchedule> stops,
     required List<PreparedRouteEvidence> routeLegs,
     List<ProtectedCommitmentSchedule> protectedCommitments = const [],
+    List<ProtectedAccommodationEventSchedule> accommodationEvents = const [],
+    List<OvernightMovementSchedule> overnightMovements = const [],
     required Map<String, QualifiedOperatingHoursEvidence>
     operatingHoursEvidence,
     required List<MogaConstraintDiagnostic> diagnostics,
@@ -210,6 +219,8 @@ class QualifiedMogaDaySchedule {
        stops = List.unmodifiable(stops),
        routeLegs = List.unmodifiable(routeLegs),
        protectedCommitments = List.unmodifiable(protectedCommitments),
+       accommodationEvents = List.unmodifiable(accommodationEvents),
+       overnightMovements = List.unmodifiable(overnightMovements),
        operatingHoursEvidence = Map.unmodifiable(operatingHoursEvidence),
        diagnostics = List.unmodifiable(diagnostics);
 }
@@ -357,12 +368,16 @@ class QualifiedMogaOptimizer {
     required PreparedMogaOptimizationInput input,
     required QualifiedMogaScheduleInputs scheduleInputs,
     required Map<int, List<String>> destinationIdsByDay,
+    Map<int, List<String>>? protectedScheduleGenesByDay,
     ReservationAwareMogaContext? reservationContext,
   }) {
-    final variableDay = destinationIdsByDay.values.any((ids) => ids.length > 1);
-    final applicable = destinationIdsByDay.length > 1 && variableDay;
+    final schedule = protectedScheduleGenesByDay ?? destinationIdsByDay;
+    // Multi-day schedules compare workload across all supplied days, including
+    // days with one fixed destination or no flexible stops. Reservation and
+    // overnight service still contributes to the day workload before variance.
+    final applicable = input.tripConfiguration.durationDays > 1;
     return _evaluateCandidate(
-      destinationIdsByDay,
+      schedule,
       input,
       scheduleInputs,
       applicable,
@@ -444,12 +459,8 @@ class QualifiedMogaOptimizer {
       for (final day in input.assignedDays)
         day.dayNumber: List<String>.from(day.destinationIds),
     };
-    final hasVariableDayOrder = assignedDays.values.any(
-      (ids) => ids.length > 1,
-    );
     // The objective dimensions are fixed before any candidate evaluation.
-    final workloadVarianceApplicable =
-        assignedDays.length > 1 && hasVariableDayOrder;
+    final workloadVarianceApplicable = input.tripConfiguration.durationDays > 1;
     var population = List.generate(
       populationSize,
       (_) => _randomCandidate(assignedDays, input, reservationContext),
@@ -685,7 +696,7 @@ class QualifiedMogaOptimizer {
         days[entry.key] = flexible;
         continue;
       }
-      final anchors = _appointmentAnchorsForDay(input, context, entry.key);
+      final anchors = _protectedAnchorsForDay(input, context, entry.key);
       final counts = <int>[];
       var lastCount = 0;
       for (var index = 0; index < anchors.length; index++) {
@@ -698,7 +709,7 @@ class QualifiedMogaOptimizer {
         while (flexibleIndex < counts[index]) {
           genes.add(flexible[flexibleIndex++]);
         }
-        genes.add(protectedCommitmentGene(anchors[index]));
+        genes.add(anchors[index]);
       }
       genes.addAll(flexible.skip(flexibleIndex));
       days[entry.key] = genes;
@@ -706,7 +717,7 @@ class QualifiedMogaOptimizer {
     return _QualifiedChromosome(days);
   }
 
-  List<String> _appointmentAnchorsForDay(
+  List<String> _protectedAnchorsForDay(
     PreparedMogaOptimizationInput input,
     ReservationAwareMogaContext context,
     int dayNumber,
@@ -714,7 +725,7 @@ class QualifiedMogaOptimizer {
     final start = input.tripConfiguration.startDate;
     if (start == null) return const [];
     final startDate = DateTime.utc(start.year, start.month, start.day);
-    final rows = <({String id, DateTime at})>[];
+    final rows = <({String gene, double at})>[];
     for (final placement in context.commitments) {
       final appointment =
           placement.reservation.effectiveReportedTiming.appointmentTime;
@@ -723,14 +734,29 @@ class QualifiedMogaOptimizer {
       final date = DateTime.utc(local.year, local.month, local.day);
       final derived = date.difference(startDate).inDays + 1;
       if ((placement.dayNumber ?? derived) == dayNumber) {
-        rows.add((id: placement.reservation.id, at: appointment.startsAt));
+        final localMinute =
+            local.hour * 60 +
+            local.minute +
+            (local.second + local.millisecond / 1000) / 60;
+        rows.add((
+          gene: protectedCommitmentGene(placement.reservation.id),
+          at: localMinute,
+        ));
       }
+    }
+    for (final event in context.accommodationEvents.where(
+      (item) => item.dayNumber == dayNumber,
+    )) {
+      rows.add((
+        gene: protectedAccommodationEventGene(event.eventId),
+        at: event.boundaryMinute,
+      ));
     }
     rows.sort((a, b) {
       final byTime = a.at.compareTo(b.at);
-      return byTime != 0 ? byTime : a.id.compareTo(b.id);
+      return byTime != 0 ? byTime : a.gene.compareTo(b.gene);
     });
-    return rows.map((row) => row.id).toList();
+    return rows.map((row) => row.gene).toList();
   }
 
   void _evaluatePopulation(
@@ -858,15 +884,24 @@ class QualifiedMogaOptimizer {
     final selectedIds = orders.values.expand((value) => value).toSet();
     final qualifiedCostItems = qualifiedCostTotal == null
         ? const <BudgetCostItem>[]
-        : selectedIds
-              .expand(
-                (id) =>
-                    input.mandatoryCostEvidence[id]?.costs.where(
-                      (item) => item.mandatory == true,
-                    ) ??
-                    const <BudgetCostItem>[],
-              )
-              .toList();
+        : [
+            ...selectedIds.expand(
+              (id) =>
+                  input.mandatoryCostEvidence[id]?.costs.where(
+                    (item) => item.mandatory == true,
+                  ) ??
+                  const <BudgetCostItem>[],
+            ),
+            ...input.preBookedSnapshots.expand(
+              (reservation) =>
+                  input.mandatoryArrangementCostEvidence[reservation.id]?.costs
+                      .where((item) => item.mandatory == true) ??
+                  const <BudgetCostItem>[],
+            ),
+          ].fold<List<BudgetCostItem>>([], (unique, item) {
+            if (unique.any((existing) => existing.id == item.id)) return unique;
+            return [...unique, item];
+          });
     for (final transfer in input.requiredTransfers) {
       constraints.add(
         MogaConstraintDiagnostic(
@@ -1021,6 +1056,70 @@ class QualifiedMogaOptimizer {
         );
       }
     }
+    final accommodationEventIds = <String>{};
+    for (final event in context.accommodationEvents) {
+      final placement = context.commitments
+          .where((item) => item.reservation.id == event.reservationId)
+          .firstOrNull;
+      if (event.eventId.trim().isEmpty ||
+          !accommodationEventIds.add(event.eventId) ||
+          event.dayNumber < 1 ||
+          event.dayNumber > input.tripConfiguration.durationDays ||
+          placement == null ||
+          placement.reservation.type !=
+              PreBookedReservationType.accommodation ||
+          placement.endpointIdentity != event.endpointIdentity ||
+          !input.commitmentEndpoints.any(
+            (endpoint) =>
+                endpoint.identity == event.endpointIdentity && endpoint.isValid,
+          )) {
+        errors.add(
+          'Protected accommodation events must uniquely reference an applicable accommodation arrangement and prepared endpoint.',
+        );
+      }
+    }
+    final movementIds = <String>{};
+    for (final movement in context.overnightMovements) {
+      final endpoints = <String>{
+        ...input.destinationEndpoints.keys,
+        ...input.suppliedOrigins.map((item) => item.identity),
+        ...input.commitmentEndpoints.map((item) => item.identity),
+      };
+      if (movement.movementId.trim().isEmpty ||
+          !movementIds.add(movement.movementId) ||
+          movement.dayNumber < 1 ||
+          movement.dayNumber >= input.tripConfiguration.durationDays ||
+          movement.fromEndpointIdentity.trim().isEmpty ||
+          movement.toEndpointIdentity.trim().isEmpty ||
+          !endpoints.contains(movement.fromEndpointIdentity) ||
+          !endpoints.contains(movement.toEndpointIdentity)) {
+        errors.add(
+          'Overnight movements require unique identities, consecutive trip days, and prepared directed-route endpoints.',
+        );
+      }
+    }
+    final continuityIds = <String>{};
+    for (final continuity in context.unresolvedOvernightContinuities) {
+      if (continuity.relationshipId.trim().isEmpty ||
+          !continuityIds.add(continuity.relationshipId) ||
+          continuity.dayNumber < 1 ||
+          continuity.dayNumber >= input.tripConfiguration.durationDays) {
+        errors.add(
+          'Unresolved overnight continuity markers require unique identities and a following trip day.',
+        );
+      }
+    }
+    for (final continuity in context.sameLocationOvernightContinuities) {
+      if (continuity.relationshipId.trim().isEmpty ||
+          !continuityIds.add(continuity.relationshipId) ||
+          continuity.dayNumber < 1 ||
+          continuity.dayNumber >= input.tripConfiguration.durationDays ||
+          continuity.endpointIdentity.trim().isEmpty) {
+        errors.add(
+          'Same-location overnight relationships require unique identities, a following trip day, and an explicit endpoint.',
+        );
+      }
+    }
     final completedIds = <String>{};
     for (final completed in context.completedStops) {
       if (completed.destinationId.trim().isEmpty ||
@@ -1130,16 +1229,13 @@ class QualifiedMogaOptimizer {
     const scheduler = ReservationAwareMogaScheduler();
     for (final day in input.assignedDays) {
       final genes = List<String>.from(orders[day.dayNumber] ?? const []);
-      final existing = genes
-          .map(arrangementIdFromProtectedGene)
-          .whereType<String>()
-          .toSet();
-      for (final id in _appointmentAnchorsForDay(
+      final existing = genes.where(isProtectedCommitmentGene).toSet();
+      for (final anchor in _protectedAnchorsForDay(
         input,
         reservationContext,
         day.dayNumber,
       )) {
-        if (!existing.contains(id)) genes.add(protectedCommitmentGene(id));
+        if (!existing.contains(anchor)) genes.add(anchor);
       }
       genesByDay[day.dayNumber] = genes;
       flexibleByDay[day.dayNumber] = genes
@@ -1184,6 +1280,8 @@ class QualifiedMogaOptimizer {
               ? null
               : evaluation.flexibleVisitMinutes! +
                     evaluation.commitmentMinutes!,
+          flexibleVisitMinutes: evaluation.flexibleVisitMinutes,
+          protectedServiceMinutes: evaluation.commitmentMinutes,
           requiredWaitingMinutes: evaluation.requiredWaitingMinutes,
           scheduledWorkloadMinutes: evaluation.workloadMinutes,
           availableCapacityMinutes:
@@ -1193,33 +1291,19 @@ class QualifiedMogaOptimizer {
           stops: evaluation.stops,
           routeLegs: evaluation.routeLegs,
           protectedCommitments: evaluation.commitments,
+          accommodationEvents: evaluation.accommodationEvents,
+          overnightMovements: evaluation.overnightMovements,
           operatingHoursEvidence:
               scheduleInputs.operatingHours[day.dayNumber] ?? const {},
           diagnostics: evaluation.diagnostics,
         ),
       );
     }
-    final selectedIds = orders.values.expand((items) => items).toSet();
+    final selectedIds = orders.values
+        .expand((items) => items)
+        .where((gene) => !isProtectedCommitmentGene(gene))
+        .toSet();
     _evaluateBudget(input, selectedIds, constraints);
-    if (input.tripConfiguration.budgetMaximum != null &&
-        reservationContext.commitments.isNotEmpty) {
-      constraints.add(
-        const MogaConstraintDiagnostic(
-          identity: 'protected-arrangement-cost',
-          status: MogaConstraintStatus.unknown,
-          explanation:
-              'The current arrangement model has no qualified mandatory cost or budget-scope evidence; Pre-Booked arrangements are not assumed free or excluded.',
-        ),
-      );
-      constraints.add(
-        const MogaConstraintDiagnostic(
-          identity: 'maximum-budget',
-          status: MogaConstraintStatus.unknown,
-          explanation:
-              'Itinerary budget cannot be confirmed until applicable arrangement costs and budget scope are qualified.',
-        ),
-      );
-    }
     if (reservationContext.completedStops.any(
       (stop) =>
           stop.actualStartedAt == null ||
@@ -1277,6 +1361,35 @@ class QualifiedMogaOptimizer {
     final budgetDiagnostic = constraints.reversed.firstWhereOrNull(
       (diagnostic) => diagnostic.identity == 'maximum-budget',
     );
+    final qualifiedCostTotal =
+        budgetDiagnostic != null &&
+            (budgetDiagnostic.status == MogaConstraintStatus.satisfied ||
+                (budgetDiagnostic.status == MogaConstraintStatus.violated &&
+                    budgetDiagnostic.explanation.startsWith(
+                      'Qualified mandatory itinerary cost',
+                    )))
+        ? budgetDiagnostic.observedValue
+        : null;
+    final qualifiedCostItems = qualifiedCostTotal == null
+        ? const <BudgetCostItem>[]
+        : [
+            ...selectedIds.expand(
+              (id) =>
+                  input.mandatoryCostEvidence[id]?.costs.where(
+                    (item) => item.mandatory == true,
+                  ) ??
+                  const <BudgetCostItem>[],
+            ),
+            ...input.preBookedSnapshots.expand(
+              (reservation) =>
+                  input.mandatoryArrangementCostEvidence[reservation.id]?.costs
+                      .where((item) => item.mandatory == true) ??
+                  const <BudgetCostItem>[],
+            ),
+          ].fold<List<BudgetCostItem>>([], (unique, item) {
+            if (unique.any((existing) => existing.id == item.id)) return unique;
+            return [...unique, item];
+          });
     final status = _aggregateFeasibility(constraints);
     return QualifiedMogaCandidate(
       destinationIdsByDay: flexibleByDay,
@@ -1286,10 +1399,15 @@ class QualifiedMogaOptimizer {
       days: days,
       constraints: constraints,
       paretoFront: null,
-      qualifiedMandatoryCostTotal: null,
-      mandatoryCostCurrency: null,
-      mandatoryCostBudgetBasis: null,
+      qualifiedMandatoryCostTotal: qualifiedCostTotal,
+      mandatoryCostCurrency: qualifiedCostTotal == null
+          ? null
+          : input.tripConfiguration.currency?.trim().toUpperCase(),
+      mandatoryCostBudgetBasis: qualifiedCostTotal == null
+          ? null
+          : input.tripConfiguration.budgetBasis,
       effectiveMaximumBudget: budgetDiagnostic?.limit,
+      qualifiedMandatoryCostItems: qualifiedCostItems,
       preservedCompletedStops: reservationContext.completedStops,
     );
   }
@@ -1799,126 +1917,170 @@ class QualifiedMogaOptimizer {
       return;
     }
     final assessedAt = input.routeMatrix.assessedAt;
-    final seenCostIds = <String>{};
-    var duplicateCostId = false;
-    for (final id in selectedIds) {
-      for (final item in input.mandatoryCostEvidence[id]?.costs ?? const []) {
-        if (item.id.trim().isNotEmpty && !seenCostIds.add(item.id)) {
-          duplicateCostId = true;
-        }
-      }
-    }
-    if (duplicateCostId) {
-      diagnostics.add(
-        const MogaConstraintDiagnostic(
-          identity: 'mandatory-cost-identities',
-          status: MogaConstraintStatus.unknown,
-          explanation:
-              'Cost evidence reuses an item identity across itinerary candidates; package or charge duplication cannot be resolved safely.',
-        ),
-      );
-      diagnostics.add(
-        const MogaConstraintDiagnostic(
-          identity: 'maximum-budget',
-          status: MogaConstraintStatus.unknown,
-          explanation:
-              'Potentially duplicated cost evidence prevents a qualified itinerary total.',
-        ),
-      );
-      return;
-    }
-    var total = 0.0;
-    final effectiveMaximum = _effectiveBudgetMaximum(trip);
-    var knownLowerBound = 0.0;
-    var complete = true;
+    final evidenceByIdentity = <String, CarsBudgetVisitEvidenceInput>{};
+    final missingEvidence = <String>[];
     for (final id in selectedIds) {
       final evidence = input.mandatoryCostEvidence[id];
       if (evidence == null ||
           evidence.destinationIdentifier != id ||
           !_sameBudgetContext(trip, evidence.trip)) {
-        complete = false;
-        diagnostics.add(
-          MogaConstraintDiagnostic(
-            identity: 'mandatory-cost-evidence',
-            status: MogaConstraintStatus.unknown,
-            destinationId: id,
-            explanation:
-                'Complete destination cost evidence is missing or uses a different trip budget context.',
-          ),
-        );
-        continue;
+        missingEvidence.add('destination:$id');
+      } else {
+        evidenceByIdentity['destination:$id'] = evidence;
       }
+    }
+    for (final reservation in input.preBookedSnapshots) {
+      final evidence = input.mandatoryArrangementCostEvidence[reservation.id];
+      if (evidence == null ||
+          evidence.destinationIdentifier != reservation.id ||
+          !_sameBudgetContext(trip, evidence.trip)) {
+        missingEvidence.add('arrangement:${reservation.id}');
+      } else {
+        evidenceByIdentity['arrangement:${reservation.id}'] = evidence;
+      }
+    }
+    if (evidenceByIdentity.isEmpty && missingEvidence.isEmpty) {
+      diagnostics.add(
+        const MogaConstraintDiagnostic(
+          identity: 'maximum-budget',
+          status: MogaConstraintStatus.unknown,
+          explanation:
+              'No qualified cost evidence was supplied; missing prices are not zero.',
+        ),
+      );
+      return;
+    }
+
+    var complete = missingEvidence.isEmpty;
+    for (final identity in missingEvidence) {
+      diagnostics.add(
+        MogaConstraintDiagnostic(
+          identity: identity.startsWith('arrangement:')
+              ? 'mandatory-arrangement-cost-evidence'
+              : 'mandatory-cost-evidence',
+          status: MogaConstraintStatus.unknown,
+          routeIdentity: identity.substring(identity.indexOf(':') + 1),
+          explanation:
+              'Qualified mandatory cost evidence is missing or does not match the trip budget context.',
+        ),
+      );
+    }
+
+    // Merge cost facts at itinerary scope. Stable cost-item identity is the
+    // only key used for explicit linked-visit/arrangement deduplication; shared
+    // destination, establishment, or coordinates never merge charges.
+    final costsById = <String, BudgetCostItem>{};
+    final duplicateDiagnostics = <String>[];
+    for (final entry in evidenceByIdentity.entries) {
+      final evidence = entry.value;
       if (evidence.costs.any((item) => item.mandatory == null)) {
         complete = false;
-        diagnostics.add(
-          MogaConstraintDiagnostic(
-            identity: 'mandatory-cost-evidence',
-            status: MogaConstraintStatus.unknown,
-            destinationId: id,
-            explanation:
-                'One or more cost items do not establish whether they are mandatory.',
-          ),
+        duplicateDiagnostics.add(
+          '${entry.key} has a cost whose mandatory classification is unknown.',
         );
       }
-      final mandatory = evidence.costs
-          .where((item) => item.mandatory == true)
-          .toList();
-      const requiredComponents = {
-        BudgetCostComponent.entrance,
-        BudgetCostComponent.activity,
-        BudgetCostComponent.transport,
-        BudgetCostComponent.food,
-        BudgetCostComponent.accommodation,
-      };
-      final notRequiredOnly =
-          mandatory.isEmpty &&
-          evidence.coverage.keys.toSet().containsAll(requiredComponents) &&
-          requiredComponents.every((component) {
-            final coverage = evidence.coverage[component]!;
-            return coverage.disposition ==
-                    BudgetComponentDisposition.notRequired &&
-                coverage.isCurrentAt(assessedAt);
-          });
-      if (notRequiredOnly) {
-        // Existing assessor requires an amount even when every component was
-        // explicitly established not required; this is the equivalent complete
-        // zero-cost case, without treating absent coverage as free.
-        continue;
-      }
-      final assessment = _budgetAssessment.assess(
-        trip: evidence.trip,
-        costs: mandatory,
-        coverage: evidence.coverage,
-        now: assessedAt,
-      );
-      if (assessment.knownSubtotal != null &&
-          assessment.effectiveBudgetMaximum != null) {
-        knownLowerBound += assessment.knownSubtotal!;
-      }
-      if (assessment.status == BudgetAssessmentStatus.insufficientData ||
-          assessment.totalCost == null ||
-          assessment.effectiveBudgetMaximum == null) {
-        complete = false;
-        diagnostics.add(
-          MogaConstraintDiagnostic(
-            identity: 'mandatory-cost-evidence',
-            status: MogaConstraintStatus.unknown,
-            destinationId: id,
-            explanation: assessment.missingInformation.join(' '),
-          ),
-        );
-        continue;
-      }
-      total += assessment.totalCost!;
-      if (effectiveMaximum != assessment.effectiveBudgetMaximum) {
-        complete = false;
+      for (final item in evidence.costs.where(
+        (item) => item.mandatory == true,
+      )) {
+        final prior = costsById[item.id];
+        if (prior == null) {
+          costsById[item.id] = item;
+        } else if (input.explicitlyLinkedCostItemIds.contains(item.id) &&
+            _sameCostFact(prior, item)) {
+          // Both records refer to one explicitly linked charge component.
+        } else {
+          complete = false;
+          duplicateDiagnostics.add(
+            'Cost identity ${item.id} is repeated without a consistent explicit link.',
+          );
+        }
       }
     }
-    if (selectedIds.isEmpty) {
-      complete = true;
+
+    final coverage = <BudgetCostComponent, BudgetComponentCoverage>{};
+    for (final component in BudgetCostComponent.values) {
+      final declarations = evidenceByIdentity.values
+          .map((evidence) => evidence.coverage[component])
+          .whereType<BudgetComponentCoverage>()
+          .toList();
+      if (declarations.isEmpty) continue;
+      final current = declarations.every(
+        (item) => item.isCurrentAt(assessedAt),
+      );
+      final disposition =
+          declarations.any(
+            (item) => item.disposition == BudgetComponentDisposition.incomplete,
+          )
+          ? BudgetComponentDisposition.incomplete
+          : declarations.any(
+              (item) => item.disposition == BudgetComponentDisposition.unknown,
+            )
+          ? BudgetComponentDisposition.unknown
+          : declarations.any(
+              (item) => item.disposition == BudgetComponentDisposition.complete,
+            )
+          ? BudgetComponentDisposition.complete
+          : BudgetComponentDisposition.notRequired;
+      final sources = declarations
+          .map((item) => item.source?.trim())
+          .whereType<String>()
+          .where((source) => source.isNotEmpty)
+          .toSet();
+      final retrieved = declarations
+          .map((item) => item.retrievedAt)
+          .whereType<DateTime>()
+          .toList();
+      final fresh = declarations
+          .map((item) => item.freshUntil)
+          .whereType<DateTime>()
+          .toList();
+      coverage[component] = BudgetComponentCoverage(
+        disposition: disposition,
+        verified: current && declarations.every((item) => item.verified),
+        source: sources.isEmpty ? null : sources.join('; '),
+        retrievedAt: retrieved.isEmpty
+            ? null
+            : retrieved.reduce((a, b) => a.isAfter(b) ? a : b),
+        freshUntil: fresh.isEmpty
+            ? null
+            : fresh.reduce((a, b) => a.isBefore(b) ? a : b),
+      );
+      if (declarations.length != evidenceByIdentity.length) complete = false;
+    }
+
+    final assessment = _budgetAssessment.assess(
+      trip: trip,
+      costs: costsById.values.toList(),
+      coverage: coverage,
+      now: assessedAt,
+    );
+    final effectiveMaximum =
+        assessment.effectiveBudgetMaximum ?? _effectiveBudgetMaximum(trip);
+    final knownLowerBound = assessment.knownSubtotal;
+    if (duplicateDiagnostics.isNotEmpty) {
+      complete = false;
+      diagnostics.addAll(
+        duplicateDiagnostics.map(
+          (reason) => MogaConstraintDiagnostic(
+            identity: 'mandatory-cost-identities',
+            status: MogaConstraintStatus.unknown,
+            explanation: reason,
+          ),
+        ),
+      );
+    }
+    if (assessment.missingInformation.isNotEmpty) {
+      complete = false;
+      diagnostics.add(
+        MogaConstraintDiagnostic(
+          identity: 'mandatory-itinerary-cost-evidence',
+          status: MogaConstraintStatus.unknown,
+          explanation: assessment.missingInformation.join(' '),
+        ),
+      );
     }
     if (effectiveMaximum != null &&
-        knownLowerBound.isFinite &&
+        knownLowerBound != null &&
         knownLowerBound > effectiveMaximum) {
       diagnostics.add(
         MogaConstraintDiagnostic(
@@ -1932,7 +2094,7 @@ class QualifiedMogaOptimizer {
       );
       return;
     }
-    if (!complete || effectiveMaximum == null || !total.isFinite) {
+    if (!complete || effectiveMaximum == null || assessment.totalCost == null) {
       diagnostics.add(
         const MogaConstraintDiagnostic(
           identity: 'maximum-budget',
@@ -1943,6 +2105,7 @@ class QualifiedMogaOptimizer {
       );
       return;
     }
+    final total = assessment.totalCost!;
     diagnostics.add(
       MogaConstraintDiagnostic(
         identity: 'maximum-budget',
@@ -1957,6 +2120,23 @@ class QualifiedMogaOptimizer {
       ),
     );
   }
+
+  bool _sameCostFact(BudgetCostItem a, BudgetCostItem b) =>
+      a.id == b.id &&
+      a.component == b.component &&
+      a.amount == b.amount &&
+      a.currency?.trim().toUpperCase() == b.currency?.trim().toUpperCase() &&
+      a.pricingUnit == b.pricingUnit &&
+      a.verification == b.verification &&
+      a.source == b.source &&
+      a.retrievedAt == b.retrievedAt &&
+      a.freshUntil == b.freshUntil &&
+      a.quantity == b.quantity &&
+      a.mandatory == b.mandatory &&
+      a.paymentStatus == b.paymentStatus &&
+      a.coveredByPackageId == b.coveredByPackageId &&
+      a.includedComponents.length == b.includedComponents.length &&
+      a.includedComponents.containsAll(b.includedComponents);
 
   bool _sameBudgetContext(TripConfiguration a, TripConfiguration b) =>
       a.budgetMaximum == b.budgetMaximum &&

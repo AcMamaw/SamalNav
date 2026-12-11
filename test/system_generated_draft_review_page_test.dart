@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:samal_nav/algorithms/manual_selection_moga_adapter.dart';
 import 'package:samal_nav/algorithms/moga_engine.dart' as moga;
 import 'package:samal_nav/models/destination_record.dart';
@@ -7,6 +10,7 @@ import 'package:samal_nav/models/itinerary_draft.dart';
 import 'package:samal_nav/models/price_info.dart';
 import 'package:samal_nav/models/pre_booked_reservation.dart';
 import 'package:samal_nav/screens/tourist_screens/system_generated_draft_review_page.dart';
+import 'package:samal_nav/services/local_itinerary_draft_store.dart';
 
 const _a = '11111111-1111-4111-8111-111111111111';
 const _b = '22222222-2222-4222-8222-222222222222';
@@ -229,6 +233,26 @@ void main() {
   testWidgets(
     'extension report is retained without changing the external arrangement',
     (tester) async {
+      final hiveDirectory = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('samal-extension-report-test-'),
+      ))!;
+      late Box<String> hiveBox;
+      await tester.runAsync(() async {
+        Hive.init(hiveDirectory.path);
+        hiveBox = await Hive.openBox<String>(LocalItineraryDraftStore.boxName);
+      });
+      final localStore = LocalItineraryDraftStore(
+        box: hiveBox,
+        ownerId: 'extension-report-tourist',
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() async {
+          await hiveBox.flush();
+          await Hive.close();
+          await hiveDirectory.delete(recursive: true);
+        });
+      });
       List<PreBookedReservation>? changed;
       final reservation = PreBookedReservation(
         id: 'tourist-reported-activity',
@@ -247,6 +271,7 @@ void main() {
         _host(
           _draft().withPreBookedReservations([reservation]),
           onReservationsChanged: (items) => changed = items,
+          localDraftStore: localStore,
         ),
       );
       await tester.tap(find.text('Open draft'));
@@ -266,6 +291,13 @@ void main() {
       await tester.enterText(find.byType(TextFormField).at(3), '11:30');
       await tester.tap(find.text('Retain report and reassess'));
       await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 250)),
+      );
+      await tester.runAsync(() => hiveBox.flush());
+      for (var frame = 0; frame < 5; frame++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
 
       expect(changed, hasLength(1));
       expect(changed!.single.extensionHistory, hasLength(1));
@@ -278,8 +310,25 @@ void main() {
         DateTime.utc(2026, 12, 10, 3, 30),
       );
       expect(
-        find.textContaining('Route evidence refresh is unavailable'),
-        findsOneWidget,
+        localStore
+            .readDraft('draft-id')!
+            .preBookedReservations
+            .single
+            .extensionHistory,
+        hasLength(1),
+      );
+      final extensionStatus = find.byKey(
+        const Key('system_draft_optimization_error'),
+      );
+      await tester.scrollUntilVisible(
+        extensionStatus,
+        120,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(extensionStatus, findsOneWidget);
+      expect(
+        tester.widget<Text>(extensionStatus).data,
+        contains('Route evidence refresh is unavailable'),
       );
     },
   );
@@ -324,6 +373,7 @@ Widget _host(
   SystemDraftOptimizer? optimizer,
   ValueChanged<ItineraryDraft>? onReturned,
   ValueChanged<List<PreBookedReservation>>? onReservationsChanged,
+  LocalItineraryDraftStore? localDraftStore,
 }) => MaterialApp(
   home: Builder(
     builder: (context) => Scaffold(
@@ -334,6 +384,7 @@ Widget _host(
               builder: (_) => SystemGeneratedDraftReviewPage(
                 draft: draft,
                 optimizer: optimizer,
+                localDraftStore: localDraftStore,
                 onReservationsChanged: onReservationsChanged,
               ),
             ),

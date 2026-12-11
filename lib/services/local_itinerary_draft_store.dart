@@ -8,29 +8,89 @@ import '../models/draft_persistence_status.dart';
 import '../models/itinerary_draft.dart';
 import '../models/pre_booked_reservation.dart';
 import '../models/price_info.dart';
+import '../algorithms/qualified_moga_optimizer.dart';
+import '../algorithms/prepared_moga_route_input.dart';
+
+/// Persistence boundary consumed by the itinerary review pages.
+///
+/// The concrete Hive implementation remains the production repository. This
+/// interface also lets widget lifecycle tests control repository completion
+/// without running Hive file I/O in Flutter's fake-async zone.
+abstract interface class LocalItineraryDraftRepository {
+  String? get ownerId;
+
+  Future<DraftPersistenceStatus> saveDraft(
+    ItineraryDraft draft, {
+    DateTime? savedAt,
+  });
+
+  ItineraryDraft? readDraft(String draftId);
+
+  Future<void> saveAcceptedItinerary(
+    ItineraryDraft accepted, {
+    DateTime? approvedAt,
+    String? expectedCurrentRevision,
+  });
+
+  List<LocalAcceptedItineraryRecord> readAcceptedItineraries();
+
+  LocalAcceptedItineraryRecord? readAcceptedItinerary(String recordId);
+
+  Future<LocalAcceptedItineraryRecord> recordAcceptedStopCompletion({
+    required String acceptedRecordId,
+    required String destinationId,
+    required int assignedDay,
+    required DateTime actualStartedAt,
+    required DateTime actualCompletedAt,
+    DateTime? recordedAt,
+  });
+}
 
 /// Stores editable, unoptimized itinerary drafts on this device only.
 ///
 /// This uses its own Hive box so local edits cannot be confused with the
 /// synchronized-record snapshots stored by the offline cache service.
-class LocalItineraryDraftStore {
+class LocalItineraryDraftStore implements LocalItineraryDraftRepository {
   static const String boxName = 'samal_nav_local_itinerary_drafts_v1';
   static const int formatVersion = 1;
   static const String _keyPrefix = 'draft:';
+  static const String _acceptedKeyPrefix = 'accepted:';
 
   final Box<String> _box;
   final String? _ownerId;
+  final String? Function()? _activeOwnerId;
 
-  LocalItineraryDraftStore({required Box<String> box, String? ownerId})
-    : _box = box,
-      _ownerId = ownerId;
+  LocalItineraryDraftStore({
+    required Box<String> box,
+    String? ownerId,
+    String? Function()? activeOwnerId,
+  }) : _box = box,
+       _ownerId = ownerId,
+       _activeOwnerId = activeOwnerId;
+
+  /// Owner identity captured for this store instance.
+  @override
+  String? get ownerId => _ownerId;
+
+  void _requireActiveOwner() {
+    if (!_isActiveOwner) {
+      throw StateError(
+        'The active tourist account changed before this local write.',
+      );
+    }
+  }
+
+  bool get _isActiveOwner =>
+      _activeOwnerId == null || _activeOwnerId() == _ownerId;
 
   static Future<LocalItineraryDraftStore> open() async =>
       LocalItineraryDraftStore(
         box: await Hive.openBox<String>(boxName),
         ownerId: Supabase.instance.client.auth.currentUser?.id,
+        activeOwnerId: () => Supabase.instance.client.auth.currentUser?.id,
       );
 
+  @override
   Future<DraftPersistenceStatus> saveDraft(
     ItineraryDraft draft, {
     DateTime? savedAt,
@@ -75,11 +135,13 @@ class LocalItineraryDraftStore {
       'savedAt': (savedAt ?? DateTime.now()).toUtc().toIso8601String(),
       'draft': _draftToJson(draft),
     };
+    _requireActiveOwner();
     await _box.put('$_keyPrefix${draft.id}', jsonEncode(record));
     return DraftPersistenceStatus.savedLocally;
   }
 
   List<ItineraryDraft> readDrafts() {
+    if (!_isActiveOwner) return const [];
     final drafts = <ItineraryDraft>[];
     for (final key in _box.keys.whereType<String>().where(
       (key) => key.startsWith(_keyPrefix),
@@ -92,13 +154,406 @@ class LocalItineraryDraftStore {
     return List.unmodifiable(drafts);
   }
 
+  @override
   ItineraryDraft? readDraft(String draftId) {
+    if (!_isActiveOwner) return null;
     final raw = _box.get('$_keyPrefix$draftId');
     if (raw == null) return null;
     final record = _readRecord(raw);
     if (!_isOwnedByCurrentUser(record)) return null;
     return _draftFromJson(_asMap(record['draft'], 'draft'));
   }
+
+  /// Persists a separately approved, Feasible qualified result on this device.
+  /// Historical qualification is retained for review and is not re-run here.
+  @override
+  Future<void> saveAcceptedItinerary(
+    ItineraryDraft accepted, {
+    DateTime? approvedAt,
+    String? expectedCurrentRevision,
+  }) async {
+    final result = accepted.optimizationResult;
+    if (accepted.stage != DraftStage.itineraryReview ||
+        result is! QualifiedMogaOptimizationResult ||
+        result.feasibility != MogaFeasibility.feasible ||
+        result.selectedFeasibleCandidate == null ||
+        result.itineraryDraftId != accepted.id) {
+      throw StateError(
+        'Only an explicitly accepted, matching Feasible qualified itinerary can be saved.',
+      );
+    }
+    if (accepted.preBookedReservations.isNotEmpty &&
+        (_ownerId?.trim().isEmpty ?? true)) {
+      throw StateError(
+        'Saving private Pre-Booked information requires an authenticated tourist owner.',
+      );
+    }
+    if (expectedCurrentRevision != null) {
+      final current = readAcceptedItineraries()
+          .where((record) => record.draft.id == accepted.id)
+          .firstOrNull;
+      if (current == null || current.revision != expectedCurrentRevision) {
+        throw StateError(
+          'Accepted itinerary changed before the proposed revision could be saved.',
+        );
+      }
+    }
+    final acceptedTime = (approvedAt ?? DateTime.now()).toUtc();
+    final revision = accepted.updatedAt.toUtc().toIso8601String();
+    final record = <String, Object?>{
+      'formatVersion': formatVersion,
+      'storageState': 'acceptedQualifiedItinerary',
+      'ownerId': _ownerId,
+      'acceptedAt': acceptedTime.toIso8601String(),
+      'revision': revision,
+      'draft': _draftToJson(accepted),
+      'qualifiedResult': _qualifiedResultToJson(result),
+      'qualificationState': 'historicalEvidence',
+    };
+    _requireActiveOwner();
+    await _box.put(
+      '$_acceptedKeyPrefix${accepted.id}:$revision',
+      jsonEncode(record),
+    );
+  }
+
+  /// Records completion reported by the tourist against the existing local
+  /// accepted record. The accepted schedule/result snapshot and record key are
+  /// retained; only its lifecycle state advances.
+  @override
+  Future<LocalAcceptedItineraryRecord> recordAcceptedStopCompletion({
+    required String acceptedRecordId,
+    required String destinationId,
+    required int assignedDay,
+    required DateTime actualStartedAt,
+    required DateTime actualCompletedAt,
+    DateTime? recordedAt,
+  }) async {
+    final record = readAcceptedItinerary(acceptedRecordId);
+    if (record == null) {
+      throw StateError('Accepted itinerary is unavailable for this account.');
+    }
+    final updatedDraft = record.draft.recordCompletedStop(
+      destinationId: destinationId,
+      assignedDay: assignedDay,
+      actualStartedAt: actualStartedAt,
+      actualCompletedAt: actualCompletedAt,
+      sourceReference: 'tourist-reported completion',
+      recordedAt: recordedAt,
+    );
+    final key = '$_acceptedKeyPrefix$acceptedRecordId';
+    final raw = _box.get(key);
+    if (raw == null) {
+      throw StateError('Accepted itinerary changed before completion save.');
+    }
+    final payload = _readAcceptedRecord(raw);
+    if (!_isOwnedByCurrentUser(payload) ||
+        payload['revision'] != record.revision) {
+      throw StateError('Accepted itinerary changed before completion save.');
+    }
+    payload['draft'] = _draftToJson(updatedDraft);
+    _requireActiveOwner();
+    await _box.put(key, jsonEncode(payload));
+    return readAcceptedItinerary(acceptedRecordId)!;
+  }
+
+  @override
+  List<LocalAcceptedItineraryRecord> readAcceptedItineraries() {
+    if (!_isActiveOwner) return const [];
+    final records = <LocalAcceptedItineraryRecord>[];
+    for (final key in _box.keys.whereType<String>().where(
+      (key) => key.startsWith(_acceptedKeyPrefix),
+    )) {
+      final record = _readAcceptedRecord(_box.get(key)!);
+      if (!_isOwnedByCurrentUser(record)) continue;
+      records.add(_acceptedRecordFromJson(record));
+    }
+    records.sort((a, b) => b.acceptedAt.compareTo(a.acceptedAt));
+    return List.unmodifiable(records);
+  }
+
+  @override
+  LocalAcceptedItineraryRecord? readAcceptedItinerary(String recordId) {
+    if (!_isActiveOwner) return null;
+    final raw = _box.get('$_acceptedKeyPrefix$recordId');
+    if (raw == null) return null;
+    final record = _readAcceptedRecord(raw);
+    if (!_isOwnedByCurrentUser(record)) return null;
+    return _acceptedRecordFromJson(record);
+  }
+
+  Map<String, dynamic> _readAcceptedRecord(String raw) {
+    final decoded = jsonDecode(raw);
+    final record = _asMap(decoded, 'accepted itinerary record');
+    if (record['formatVersion'] != formatVersion ||
+        record['storageState'] != 'acceptedQualifiedItinerary') {
+      throw const FormatException('Unsupported accepted itinerary record.');
+    }
+    return record;
+  }
+
+  LocalAcceptedItineraryRecord _acceptedRecordFromJson(
+    Map<String, dynamic> record,
+  ) {
+    if (record['qualificationState'] != 'historicalEvidence') {
+      throw const FormatException('Unsupported qualification state.');
+    }
+    return LocalAcceptedItineraryRecord(
+      draft: _draftFromJson(_asMap(record['draft'], 'accepted draft')),
+      acceptedAt: _awareDateTime(record['acceptedAt'], 'acceptedAt'),
+      revision: _requiredString(record['revision'], 'revision'),
+      qualifiedResult: Map<String, dynamic>.unmodifiable(
+        _asMap(record['qualifiedResult'], 'qualifiedResult'),
+      ),
+    );
+  }
+
+  static Map<String, Object?> _qualifiedResultToJson(
+    QualifiedMogaOptimizationResult result,
+  ) => {
+    'itineraryDraftId': result.itineraryDraftId,
+    'planningMethod': result.planningMethod.name,
+    'selectedDestinationIds': result.selectedDestinationIds,
+    'feasibility': result.feasibility.name,
+    'selectionPolicy': result.selectionPolicy,
+    'searchLimitation': result.searchLimitation,
+    'populationSize': result.populationSize,
+    'generations': result.generations,
+    'randomSeed': result.randomSeed,
+    'routeProviderIdentifier': result.routeProviderIdentifier,
+    'preparedRouteCount': result.preparedRouteCount,
+    'preservedPreBookedSnapshots': result.preservedPreBookedSnapshots
+        .map(_reservationToJson)
+        .toList(),
+    'preservedCompletedStops': result.preservedCompletedStops
+        .map(
+          (stop) => {
+            'destinationId': stop.destinationId,
+            'actualStartedAt': stop.actualStartedAt?.toUtc().toIso8601String(),
+            'actualCompletedAt': stop.actualCompletedAt
+                ?.toUtc()
+                .toIso8601String(),
+            'executionOriginEndpointIdentity':
+                stop.executionOriginEndpointIdentity,
+            'sourceReference': stop.sourceReference,
+          },
+        )
+        .toList(),
+    'selectedCandidate': _candidateToJson(result.selectedFeasibleCandidate!),
+  };
+
+  static Map<String, Object?> _candidateToJson(
+    QualifiedMogaCandidate candidate,
+  ) => {
+    'destinationIdsByDay': {
+      for (final entry in candidate.destinationIdsByDay.entries)
+        '${entry.key}': entry.value,
+    },
+    'protectedScheduleGenesByDay': {
+      for (final entry in candidate.protectedScheduleGenesByDay.entries)
+        '${entry.key}': entry.value,
+    },
+    'feasibility': candidate.feasibility.name,
+    'objectives': {
+      'totalDistanceKm': candidate.objectives.totalDistanceKm,
+      'totalTravelMinutes': candidate.objectives.totalTravelMinutes,
+      'dailyWorkloadUtilizationVariance':
+          candidate.objectives.dailyWorkloadUtilizationVariance,
+      'workloadVarianceApplicable':
+          candidate.objectives.workloadVarianceApplicable,
+    },
+    'paretoFront': candidate.paretoFront,
+    'qualifiedMandatoryCostTotal': candidate.qualifiedMandatoryCostTotal,
+    'mandatoryCostCurrency': candidate.mandatoryCostCurrency,
+    'mandatoryCostBudgetBasis': candidate.mandatoryCostBudgetBasis?.name,
+    'effectiveMaximumBudget': candidate.effectiveMaximumBudget,
+    'qualifiedMandatoryCostItems': candidate.qualifiedMandatoryCostItems
+        .map(
+          (item) => {
+            'id': item.id,
+            'component': item.component.name,
+            'amount': item.amount,
+            'currency': item.currency,
+            'pricingUnit': item.pricingUnit?.name,
+            'verification': item.verification.name,
+            'source': item.source,
+            'retrievedAt': item.retrievedAt?.toUtc().toIso8601String(),
+            'freshUntil': item.freshUntil?.toUtc().toIso8601String(),
+            'quantity': item.quantity,
+            'mandatory': item.mandatory,
+            'paymentStatus': item.paymentStatus?.name,
+            'coveredByPackageId': item.coveredByPackageId,
+            'includedComponents': item.includedComponents
+                .map((value) => value.name)
+                .toList(),
+          },
+        )
+        .toList(),
+    'constraints': candidate.constraints.map(_diagnosticToJson).toList(),
+    'days': candidate.days
+        .map(
+          (day) => {
+            'dayNumber': day.dayNumber,
+            'itineraryDate': day.itineraryDate?.toIso8601String(),
+            'destinationIds': day.destinationIds,
+            'travelDistanceKm': day.travelDistanceKm,
+            'travelMinutes': day.travelMinutes,
+            'visitMinutes': day.visitMinutes,
+            'flexibleVisitMinutes': day.flexibleVisitMinutes,
+            'protectedServiceMinutes': day.protectedServiceMinutes,
+            'requiredWaitingMinutes': day.requiredWaitingMinutes,
+            'scheduledWorkloadMinutes': day.scheduledWorkloadMinutes,
+            'availableCapacityMinutes': day.availableCapacityMinutes,
+            'remainingCapacityMinutes': day.remainingCapacityMinutes,
+            'utilization': day.utilization,
+            'stops': day.stops
+                .map(
+                  (stop) => {
+                    'destinationId': stop.destinationId,
+                    'dayNumber': stop.dayNumber,
+                    'arrivalMinute': stop.arrivalMinute,
+                    'visitStartMinute': stop.visitStartMinute,
+                    'visitEndMinute': stop.visitEndMinute,
+                    'travelMinutes': stop.travelMinutes,
+                    'visitMinutes': stop.visitMinutes,
+                    'requiredWaitingMinutes': stop.requiredWaitingMinutes,
+                  },
+                )
+                .toList(),
+            'routeLegs': day.routeLegs.map(_routeToJson).toList(),
+            'protectedCommitments': day.protectedCommitments
+                .map(
+                  (event) => {
+                    'arrangementId': event.arrangementId,
+                    'type': event.type.name,
+                    'dayNumber': event.dayNumber,
+                    'endpointIdentity': event.endpointIdentity,
+                    'arrivalMinute': event.arrivalMinute,
+                    'fixedStartMinute': event.fixedStartMinute,
+                    'fixedEndMinute': event.fixedEndMinute,
+                    'durationMinutes': event.durationMinutes,
+                    'requiredWaitingMinutes': event.requiredWaitingMinutes,
+                    'diagnostics': event.diagnostics
+                        .map(_diagnosticToJson)
+                        .toList(),
+                  },
+                )
+                .toList(),
+            'accommodationEvents': day.accommodationEvents
+                .map(
+                  (event) => {
+                    'eventId': event.eventId,
+                    'reservationId': event.reservationId,
+                    'kind': event.kind.name,
+                    'dayNumber': event.dayNumber,
+                    'endpointIdentity': event.endpointIdentity,
+                    'arrivalMinute': event.arrivalMinute,
+                    'serviceStartMinute': event.serviceStartMinute,
+                    'completionMinute': event.completionMinute,
+                    'serviceMinutes': event.serviceMinutes,
+                    'requiredWaitingMinutes': event.requiredWaitingMinutes,
+                    'semantics': event.semantics.name,
+                    'boundaryMinute': event.boundaryMinute,
+                    'evidenceSource': event.evidenceSource,
+                    'evidenceRetrievedAt': event.evidenceRetrievedAt
+                        ?.toUtc()
+                        .toIso8601String(),
+                    'evidenceFreshUntil': event.evidenceFreshUntil
+                        ?.toUtc()
+                        .toIso8601String(),
+                    'diagnostics': event.diagnostics
+                        .map(_diagnosticToJson)
+                        .toList(),
+                  },
+                )
+                .toList(),
+            'overnightMovements': day.overnightMovements
+                .map(
+                  (movement) => {
+                    'movementId': movement.movementId,
+                    'dayNumber': movement.dayNumber,
+                    'fromEndpointIdentity': movement.fromEndpointIdentity,
+                    'toEndpointIdentity': movement.toEndpointIdentity,
+                    'departureMinute': movement.departureMinute,
+                    'arrivalMinute': movement.arrivalMinute,
+                    'distanceKm': movement.distanceKm,
+                    'durationMinutes': movement.durationMinutes,
+                    'routeEvidence': movement.routeEvidence == null
+                        ? null
+                        : _routeToJson(movement.routeEvidence!),
+                  },
+                )
+                .toList(),
+            'diagnostics': day.diagnostics.map(_diagnosticToJson).toList(),
+            'operatingHoursEvidence': day.operatingHoursEvidence.values
+                .map(
+                  (evidence) => {
+                    'destinationId': evidence.destinationId,
+                    'dayNumber': evidence.dayNumber,
+                    'itineraryDate': evidence.itineraryDate.toIso8601String(),
+                    'status': evidence.status.name,
+                    'intervals': evidence.intervals
+                        .map(
+                          (interval) => {
+                            'opensAtMinute': interval.opensAtMinute,
+                            'closesAtMinute': interval.closesAtMinute,
+                          },
+                        )
+                        .toList(),
+                    'source': evidence.source,
+                    'retrievedAt': evidence.retrievedAt
+                        ?.toUtc()
+                        .toIso8601String(),
+                    'freshUntil': evidence.freshUntil
+                        ?.toUtc()
+                        .toIso8601String(),
+                  },
+                )
+                .toList(),
+          },
+        )
+        .toList(),
+  };
+
+  static Map<String, Object?> _routeToJson(PreparedRouteEvidence leg) => {
+    'identity': leg.key.toString(),
+    'from': leg.from.identity,
+    'fromKind': leg.from.kind.name,
+    'fromLatitude': leg.from.coordinates.latitude,
+    'fromLongitude': leg.from.coordinates.longitude,
+    'fromDestinationUuid': leg.from.destinationUuid,
+    'to': leg.to.identity,
+    'toKind': leg.to.kind.name,
+    'toLatitude': leg.to.coordinates.latitude,
+    'toLongitude': leg.to.coordinates.longitude,
+    'toDestinationUuid': leg.to.destinationUuid,
+    'status': leg.status.name,
+    'distanceKm': leg.distanceKm,
+    'durationMinutes': leg.durationMinutes,
+    'mode': leg.mode.name,
+    'itineraryDate': leg.itineraryDate.toIso8601String(),
+    'assessedAt': leg.assessedAt.toUtc().toIso8601String(),
+    'retrievedAt': leg.retrievedAt?.toUtc().toIso8601String(),
+    'providerIdentifier': leg.providerIdentifier,
+    'providerEndpoint': leg.providerEndpoint?.toString(),
+    'routingProfile': leg.routingProfile,
+    'qualificationPolicyId': leg.qualificationPolicyId,
+    'source': leg.source,
+    'reason': leg.reason,
+  };
+
+  static Map<String, Object?> _diagnosticToJson(
+    MogaConstraintDiagnostic diagnostic,
+  ) => {
+    'identity': diagnostic.identity,
+    'status': diagnostic.status.name,
+    'destinationId': diagnostic.destinationId,
+    'dayNumber': diagnostic.dayNumber,
+    'routeIdentity': diagnostic.routeIdentity,
+    'explanation': diagnostic.explanation,
+    'observedValue': diagnostic.observedValue,
+    'limit': diagnostic.limit,
+  };
 
   bool _isOwnedByCurrentUser(Map<String, dynamic> record) {
     final ownerId = record['ownerId'];
@@ -147,6 +602,19 @@ class LocalItineraryDraftStore {
     'preBookedReservations': draft.preBookedReservations
         .map(_reservationToJson)
         .toList(),
+    'completedStops': draft.completedStops
+        .map(
+          (stop) => {
+            'destinationId': stop.destinationId,
+            'assignedDay': stop.assignedDay,
+            'actualStartedAt': stop.actualStartedAt.toUtc().toIso8601String(),
+            'actualCompletedAt': stop.actualCompletedAt
+                .toUtc()
+                .toIso8601String(),
+            'sourceReference': stop.sourceReference,
+          },
+        )
+        .toList(),
   };
 
   static ItineraryDraft _draftFromJson(Map<String, dynamic> json) {
@@ -188,6 +656,33 @@ class LocalItineraryDraftStore {
                   (item) => _reservationFromJson(_asMap(item, 'reservation')),
                 )
                 .toList(),
+      completedStops: json['completedStops'] == null
+          ? const []
+          : _asList(json['completedStops'], 'completedStops').map((item) {
+              final completion = _asMap(item, 'completed stop');
+              return TouristCompletedStop(
+                destinationId: _requiredString(
+                  completion['destinationId'],
+                  'completedStop.destinationId',
+                ),
+                assignedDay: _requiredInt(
+                  completion['assignedDay'],
+                  'completedStop.assignedDay',
+                ),
+                actualStartedAt: _awareDateTime(
+                  completion['actualStartedAt'],
+                  'completedStop.actualStartedAt',
+                ).toUtc(),
+                actualCompletedAt: _awareDateTime(
+                  completion['actualCompletedAt'],
+                  'completedStop.actualCompletedAt',
+                ).toUtc(),
+                sourceReference: _requiredString(
+                  completion['sourceReference'],
+                  'completedStop.sourceReference',
+                ),
+              );
+            }).toList(),
     );
   }
 
@@ -486,6 +981,7 @@ class LocalItineraryDraftStore {
     'startDate': trip.startDate?.toIso8601String(),
     'durationDays': trip.durationDays,
     'availableHoursPerDay': trip.availableHoursPerDay,
+    'dailyStartMinute': trip.dailyStartMinute,
     'budgetMinimum': trip.budgetMinimum,
     'budgetMaximum': trip.budgetMaximum,
     'budgetBasis': trip.budgetBasis?.name,
@@ -548,6 +1044,9 @@ class LocalItineraryDraftStore {
         json['availableHoursPerDay'],
         'trip.availableHoursPerDay',
       ),
+      dailyStartMinute: json['dailyStartMinute'] == null
+          ? null
+          : _requiredInt(json['dailyStartMinute'], 'trip.dailyStartMinute'),
       budgetMinimum: _nullableDouble(json['budgetMinimum'], 'budgetMinimum'),
       budgetMaximum: _nullableDouble(json['budgetMaximum'], 'budgetMaximum'),
       budgetBasis: json['budgetBasis'] == null
@@ -765,4 +1264,20 @@ class ItineraryDraftJsonCodec {
     }
     return LocalItineraryDraftStore._draftFromJson(json);
   }
+}
+
+class LocalAcceptedItineraryRecord {
+  final ItineraryDraft draft;
+  final DateTime acceptedAt;
+  final String revision;
+  final Map<String, dynamic> qualifiedResult;
+
+  const LocalAcceptedItineraryRecord({
+    required this.draft,
+    required this.acceptedAt,
+    required this.revision,
+    required this.qualifiedResult,
+  });
+
+  String get id => '${draft.id}:$revision';
 }

@@ -22,6 +22,7 @@ class TouristPlanningProfileTripAdapter {
       startDate: currentTrip.startDate,
       durationDays: currentTrip.durationDays,
       availableHoursPerDay: currentTrip.availableHoursPerDay,
+      dailyStartMinute: currentTrip.dailyStartMinute,
       budgetMinimum: currentTrip.budgetMinimum,
       budgetMaximum: currentTrip.budgetMaximum,
       budgetBasis: currentTrip.budgetBasis,

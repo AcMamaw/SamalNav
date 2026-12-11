@@ -117,6 +117,9 @@ class PreBookedExtensionReassessment {
       routeMatrix: preparedInput.routeMatrix,
       visitDurationEvidence: preparedInput.visitDurationEvidence,
       mandatoryCostEvidence: preparedInput.mandatoryCostEvidence,
+      mandatoryArrangementCostEvidence:
+          preparedInput.mandatoryArrangementCostEvidence,
+      explicitlyLinkedCostItemIds: preparedInput.explicitlyLinkedCostItemIds,
       preBookedSnapshots: preparedInput.preBookedSnapshots
           .map((item) => item.id == reservationId ? revised : item)
           .toList(),
@@ -142,6 +145,8 @@ class PreBookedExtensionReassessment {
       completedStops: reservationContext.completedStops,
       accommodationOriginReservationIdByDay:
           reservationContext.accommodationOriginReservationIdByDay,
+      accommodationClockEvidenceByReservationId:
+          reservationContext.accommodationClockEvidenceByReservationId,
       executionOriginEndpointIdentity:
           reservationContext.executionOriginEndpointIdentity,
       executionAssessmentAt: reservationContext.executionAssessmentAt,

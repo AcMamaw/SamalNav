@@ -103,6 +103,10 @@ class PreparedRouteEvidence {
   final String? source;
   final String reason;
 
+  /// Original provider fact retained so an injected freshness policy can
+  /// requalify the exact route on a later extension assessment.
+  final TravelRouteEstimate? sourceEstimate;
+
   const PreparedRouteEvidence({
     required this.key,
     required this.from,
@@ -120,6 +124,7 @@ class PreparedRouteEvidence {
     required this.qualificationPolicyId,
     required this.source,
     required this.reason,
+    this.sourceEstimate,
   });
 
   bool get isQualified => status == PreparedRouteStatus.qualified;
@@ -202,6 +207,7 @@ class PreparedRouteMatrixBuilder {
     required PreparedRouteContext context,
     required DateTime assessedAt,
     List<RequiredTransfer> requiredTransfers = const [],
+    PreparedRouteMatrix? previousMatrix,
   }) async {
     if (!context.isValid) {
       throw ArgumentError(
@@ -266,12 +272,20 @@ class PreparedRouteMatrixBuilder {
           .toList(growable: false);
       final prepared = await Future.wait(
         batch.map(
-          (entry) => _prepareOne(
-            entry.value,
-            entry.key,
-            context: context,
-            assessedAt: now,
-          ),
+          (entry) async =>
+              _reuseQualified(
+                previousMatrix?[entry.key],
+                entry.value,
+                entry.key,
+                context: context,
+                assessedAt: now,
+              ) ??
+              await _prepareOne(
+                entry.value,
+                entry.key,
+                context: context,
+                assessedAt: now,
+              ),
         ),
       );
       for (var index = 0; index < prepared.length; index++) {
@@ -305,6 +319,72 @@ class PreparedRouteMatrixBuilder {
       entries: entries,
       assessmentContextId: context.assessmentContextId,
       assessedAt: now,
+    );
+  }
+
+  PreparedRouteEvidence? _reuseQualified(
+    PreparedRouteEvidence? previous,
+    RequiredDirectedRouteLeg leg,
+    DirectedRouteKey key, {
+    required PreparedRouteContext context,
+    required DateTime assessedAt,
+  }) {
+    if (previous == null ||
+        !previous.isQualified ||
+        previous.sourceEstimate == null ||
+        previous.key.fromIdentity != key.fromIdentity ||
+        previous.key.toIdentity != key.toIdentity ||
+        previous.mode != context.mode ||
+        !_sameDate(previous.itineraryDate, key.itineraryDate) ||
+        previous.providerIdentifier != context.expectedProviderIdentifier ||
+        !_endpointMatches(
+          context.expectedProviderEndpoint,
+          previous.providerEndpoint,
+        ) ||
+        previous.routingProfile != context.expectedRoutingProfile ||
+        previous.qualificationPolicyId != context.freshnessPolicy.policyId ||
+        previous.from.identity != leg.from.identity ||
+        previous.to.identity != leg.to.identity ||
+        !_sameCoordinate(previous.from.coordinates, leg.from.coordinates) ||
+        !_sameCoordinate(previous.to.coordinates, leg.to.coordinates)) {
+      return null;
+    }
+    final estimate = previous.sourceEstimate!;
+    final coordinatesMatch =
+        estimate.requestedFrom != null &&
+        estimate.requestedTo != null &&
+        _sameCoordinate(estimate.requestedFrom!, leg.from.coordinates) &&
+        _sameCoordinate(estimate.requestedTo!, leg.to.coordinates);
+    bool remainsFresh;
+    try {
+      remainsFresh =
+          coordinatesMatch &&
+          estimate.freshUntil != null &&
+          !estimate.freshUntil!.isBefore(assessedAt) &&
+          context.freshnessPolicy.qualifies(estimate, assessedAt);
+    } on Object {
+      remainsFresh = false;
+    }
+    if (!remainsFresh) return null;
+    return PreparedRouteEvidence(
+      key: key,
+      from: leg.from,
+      to: leg.to,
+      status: PreparedRouteStatus.qualified,
+      distanceKm: estimate.routeDistanceKm,
+      durationMinutes: estimate.durationMinutes,
+      providerIdentifier: previous.providerIdentifier,
+      providerEndpoint: previous.providerEndpoint,
+      routingProfile: previous.routingProfile,
+      mode: context.mode,
+      itineraryDate: key.itineraryDate,
+      assessedAt: assessedAt,
+      retrievedAt: estimate.retrievedAt,
+      qualificationPolicyId: context.freshnessPolicy.policyId,
+      source: estimate.source,
+      reason:
+          'Reused route evidence requalified by the injected freshness policy.',
+      sourceEstimate: estimate,
     );
   }
 
@@ -456,6 +536,7 @@ class PreparedRouteMatrixBuilder {
       reason: fresh
           ? 'Qualified directed route evidence.'
           : 'Freshness policy did not qualify this route.',
+      sourceEstimate: estimate,
     );
   }
 
@@ -530,40 +611,40 @@ List<RequiredDirectedRouteLeg> requiredRouteLegsForAssignedDays({
   required List<PreparedOptimizerDay> days,
   required Map<int, OptimizerRouteEndpoint> originsByDay,
   required Map<String, OptimizerRouteEndpoint> destinationEndpoints,
+  Map<int, List<OptimizerRouteEndpoint>> protectedEndpointsByDay = const {},
 }) {
   final legs = <RequiredDirectedRouteLeg>[];
   for (final day in days) {
-    final stops = day.destinationIds;
-    if (stops.isEmpty) continue;
+    final endpoints = <String, OptimizerRouteEndpoint>{
+      for (final id in day.destinationIds)
+        if (destinationEndpoints[id] != null) id: destinationEndpoints[id]!,
+      for (final endpoint in protectedEndpointsByDay[day.dayNumber] ?? const [])
+        endpoint.identity: endpoint,
+    };
+    if (endpoints.isEmpty) continue;
     final origin = day.suppliedOrigin ?? originsByDay[day.dayNumber];
     if (origin != null) {
-      for (final id in stops) {
-        final destination = destinationEndpoints[id];
-        if (destination != null) {
-          legs.add(
-            RequiredDirectedRouteLeg(
-              from: origin,
-              to: destination,
-              itineraryDate: day.itineraryDate,
-            ),
-          );
-        }
+      for (final endpoint in endpoints.values) {
+        if (origin.identity == endpoint.identity) continue;
+        legs.add(
+          RequiredDirectedRouteLeg(
+            from: origin,
+            to: endpoint,
+            itineraryDate: day.itineraryDate,
+          ),
+        );
       }
     }
-    for (final fromId in stops) {
-      for (final toId in stops) {
-        if (fromId == toId) continue;
-        final from = destinationEndpoints[fromId];
-        final to = destinationEndpoints[toId];
-        if (from != null && to != null) {
-          legs.add(
-            RequiredDirectedRouteLeg(
-              from: from,
-              to: to,
-              itineraryDate: day.itineraryDate,
-            ),
-          );
-        }
+    for (final from in endpoints.values) {
+      for (final to in endpoints.values) {
+        if (from.identity == to.identity) continue;
+        legs.add(
+          RequiredDirectedRouteLeg(
+            from: from,
+            to: to,
+            itineraryDate: day.itineraryDate,
+          ),
+        );
       }
     }
   }
@@ -599,6 +680,17 @@ class PreparedMogaOptimizationInput {
   final PreparedRouteMatrix routeMatrix;
   final Map<String, CarsCandidateVisitDurationEvidence> visitDurationEvidence;
   final Map<String, CarsBudgetVisitEvidenceInput> mandatoryCostEvidence;
+
+  /// Qualified mandatory costs for external arrangements, keyed by the
+  /// stable Pre-Booked arrangement id. This remains separate from destination
+  /// visit evidence so equal locations never imply shared charges.
+  final Map<String, CarsBudgetVisitEvidenceInput>
+  mandatoryArrangementCostEvidence;
+
+  /// Cost item ids explicitly linked across a destination visit and an
+  /// arrangement. Only an explicit link permits the optimizer to count a
+  /// repeated stable component identity once.
+  final Set<String> explicitlyLinkedCostItemIds;
   final List<PreBookedReservation> preBookedSnapshots;
   final List<RequiredTransfer> requiredTransfers;
   final String assessmentContextId;
@@ -613,6 +705,9 @@ class PreparedMogaOptimizationInput {
     Map<String, CarsCandidateVisitDurationEvidence> visitDurationEvidence =
         const {},
     Map<String, CarsBudgetVisitEvidenceInput> mandatoryCostEvidence = const {},
+    Map<String, CarsBudgetVisitEvidenceInput> mandatoryArrangementCostEvidence =
+        const {},
+    Set<String> explicitlyLinkedCostItemIds = const {},
     List<String> diagnostics = const [],
   }) {
     final selected = draft.stops.where((stop) => stop.isIncluded).toList()
@@ -689,6 +784,8 @@ class PreparedMogaOptimizationInput {
       routeMatrix: routeMatrix,
       visitDurationEvidence: visitDurationEvidence,
       mandatoryCostEvidence: mandatoryCostEvidence,
+      mandatoryArrangementCostEvidence: mandatoryArrangementCostEvidence,
+      explicitlyLinkedCostItemIds: explicitlyLinkedCostItemIds,
       preBookedSnapshots: draft.preBookedReservations,
       requiredTransfers: draft.trip.requiredTransfers,
       assessmentContextId: routeMatrix.assessmentContextId,
@@ -710,6 +807,9 @@ class PreparedMogaOptimizationInput {
     required Map<String, CarsCandidateVisitDurationEvidence>
     visitDurationEvidence,
     required Map<String, CarsBudgetVisitEvidenceInput> mandatoryCostEvidence,
+    Map<String, CarsBudgetVisitEvidenceInput> mandatoryArrangementCostEvidence =
+        const {},
+    Set<String> explicitlyLinkedCostItemIds = const {},
     required List<PreBookedReservation> preBookedSnapshots,
     required List<RequiredTransfer> requiredTransfers,
     required this.assessmentContextId,
@@ -721,6 +821,12 @@ class PreparedMogaOptimizationInput {
        commitmentEndpoints = List.unmodifiable(commitmentEndpoints),
        visitDurationEvidence = Map.unmodifiable(visitDurationEvidence),
        mandatoryCostEvidence = Map.unmodifiable(mandatoryCostEvidence),
+       mandatoryArrangementCostEvidence = Map.unmodifiable(
+         mandatoryArrangementCostEvidence,
+       ),
+       explicitlyLinkedCostItemIds = Set.unmodifiable(
+         explicitlyLinkedCostItemIds,
+       ),
        preBookedSnapshots = List.unmodifiable(preBookedSnapshots),
        requiredTransfers = List.unmodifiable(requiredTransfers),
        diagnostics = List.unmodifiable(diagnostics) {

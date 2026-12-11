@@ -25,6 +25,8 @@ enum BudgetPricingUnit {
 
 enum BudgetPriceVerification { verified, unverified, unknown }
 
+enum BudgetPaymentStatus { paid, unpaid, unknown }
+
 enum BudgetComponentDisposition { complete, notRequired, incomplete, unknown }
 
 enum BudgetAssessmentStatus { withinBudget, overBudget, insufficientData }
@@ -44,6 +46,7 @@ class BudgetCostItem {
     required this.freshUntil,
     this.quantity,
     this.mandatory,
+    this.paymentStatus,
     this.coveredByPackageId,
     Set<BudgetCostComponent> includedComponents = const {},
   }) : includedComponents = Set.unmodifiable(includedComponents);
@@ -82,6 +85,10 @@ class BudgetCostItem {
   /// Null means the source did not establish whether this charge is required
   /// for the visit. CARS must leave that candidate unscored in that case.
   final bool? mandatory;
+
+  /// Retained source status. Total-trip accounting includes the charge even
+  /// when paid; no remaining-spend calculation is inferred from this field.
+  final BudgetPaymentStatus? paymentStatus;
 
   /// A line item may be skipped only when the referenced package explicitly
   /// lists it in [BudgetCostItem.includedComponents] by component.

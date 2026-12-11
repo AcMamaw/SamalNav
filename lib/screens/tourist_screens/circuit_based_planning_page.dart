@@ -487,17 +487,21 @@ class _CircuitBasedPlanningPageState extends State<CircuitBasedPlanningPage> {
                     ),
                     FilledButton.icon(
                       key: const Key('optimize_circuit_draft'),
-                      onPressed: _draft!.preBookedReservations.isNotEmpty
+                      onPressed:
+                          _draft!.preBookedReservations.isNotEmpty &&
+                              widget.qualifiedMogaWorkflow == null
                           ? null
                           : _reviewAndOptimize,
                       icon: const Icon(Icons.route),
                       label: Text(
-                        _draft!.preBookedReservations.isNotEmpty
+                        _draft!.preBookedReservations.isNotEmpty &&
+                                widget.qualifiedMogaWorkflow == null
                             ? 'Optimization unavailable with reservations'
                             : 'Continue to MO-GA review',
                       ),
                     ),
-                    if (_draft!.preBookedReservations.isNotEmpty)
+                    if (_draft!.preBookedReservations.isNotEmpty &&
+                        widget.qualifiedMogaWorkflow == null)
                       const Card(
                         key: Key('circuit_reservation_optimization_guard'),
                         child: Padding(

@@ -109,6 +109,79 @@ void main() {
       },
     );
 
+    test(
+      'explicit daily origins produce complete multi-day objective vector',
+      () {
+        final dates = [day1, day1.add(const Duration(days: 1))];
+        final fixture = _fixture(
+          assessedAt: assessedAt,
+          dates: dates,
+          ids: const ['A', 'B', 'C'],
+          dayAssignments: const {
+            1: ['A', 'B'],
+            2: ['C'],
+          },
+          routeValues: const {
+            'O1->A': (4, 20),
+            'A->B': (8, 40),
+            'O2->C': (18, 90),
+          },
+          visitMinutes: const {'A': 120, 'B': 120, 'C': 270},
+          dailyCapacity: 480,
+        );
+        final candidate = QualifiedMogaOptimizer().evaluateCandidate(
+          input: fixture.input,
+          scheduleInputs: fixture.scheduleInputs,
+          destinationIdsByDay: const {
+            1: ['A', 'B'],
+            2: ['C'],
+          },
+        );
+        expect(candidate.feasibility, MogaFeasibility.feasible);
+        expect(candidate.objectives.values, [30, 150, 0.00390625]);
+        expect(candidate.days.map((day) => day.scheduledWorkloadMinutes), [
+          300,
+          360,
+        ]);
+        expect(candidate.days.map((day) => day.utilization), [0.625, 0.75]);
+
+        final missingContinuity = PreparedMogaOptimizationInput(
+          itineraryDraftId: fixture.input.itineraryDraftId,
+          planningMethod: fixture.input.planningMethod,
+          selectedDestinationUuids: fixture.input.selectedDestinationUuids,
+          destinationEndpoints: fixture.input.destinationEndpoints,
+          tripConfiguration: fixture.input.tripConfiguration,
+          assignedDays: [
+            fixture.input.assignedDays.first,
+            PreparedOptimizerDay(
+              dayNumber: 2,
+              itineraryDate: dates[1],
+              destinationIds: const ['C'],
+              suppliedOrigin: null,
+            ),
+          ],
+          suppliedOrigins: fixture.input.suppliedOrigins,
+          travelMode: fixture.input.travelMode,
+          routeMatrix: fixture.input.routeMatrix,
+          visitDurationEvidence: fixture.input.visitDurationEvidence,
+          mandatoryCostEvidence: fixture.input.mandatoryCostEvidence,
+          preBookedSnapshots: fixture.input.preBookedSnapshots,
+          requiredTransfers: fixture.input.requiredTransfers,
+          assessmentContextId: fixture.input.assessmentContextId,
+          diagnostics: fixture.input.diagnostics,
+        );
+        final unresolved = QualifiedMogaOptimizer().evaluateCandidate(
+          input: missingContinuity,
+          scheduleInputs: fixture.scheduleInputs,
+          destinationIdsByDay: const {
+            1: ['A', 'B'],
+            2: ['C'],
+          },
+        );
+        expect(unresolved.feasibility, MogaFeasibility.indeterminate);
+      },
+    );
+
     test('missing route and missing eligibility remain Indeterminate', () {
       final fixture = _fixture(
         assessedAt: assessedAt,

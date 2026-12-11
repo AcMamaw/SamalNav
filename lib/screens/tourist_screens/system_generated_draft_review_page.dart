@@ -6,11 +6,13 @@ import '../../algorithms/manual_selection_moga_adapter.dart';
 import '../../algorithms/qualified_moga_workflow_service.dart';
 import '../../algorithms/qualified_moga_optimizer.dart';
 import '../../algorithms/pre_booked_extension_reassessment.dart';
+import '../../config/routes.dart';
 import '../../models/itinerary_draft.dart';
 import '../../models/destination_record.dart';
 import '../../models/pre_booked_reservation.dart';
 import '../../services/establishment_directory_repository.dart';
 import '../../services/local_itinerary_draft_store.dart';
+import '../../services/tourist_account_lifecycle.dart';
 import 'pre_booked_reservations_page.dart';
 
 typedef SystemDraftOptimizer =
@@ -21,7 +23,9 @@ class SystemGeneratedDraftReviewPage extends StatefulWidget {
   final ItineraryDraft draft;
   final SystemDraftOptimizer? optimizer;
   final QualifiedMogaWorkflowService? qualifiedWorkflow;
-  final LocalItineraryDraftStore? localDraftStore;
+  final LocalItineraryDraftRepository? localDraftStore;
+  final String? sourceAcceptedRevision;
+  final TouristAccountLifecycle? accountLifecycle;
   final List<DestinationRecord> destinationsForReservations;
   final ValueChanged<List<PreBookedReservation>>? onReservationsChanged;
   final EstablishmentDirectoryRepository establishmentDirectoryRepository;
@@ -32,6 +36,8 @@ class SystemGeneratedDraftReviewPage extends StatefulWidget {
     this.optimizer,
     this.qualifiedWorkflow,
     this.localDraftStore,
+    this.sourceAcceptedRevision,
+    this.accountLifecycle,
     this.destinationsForReservations = const [],
     this.onReservationsChanged,
     this.establishmentDirectoryRepository =
@@ -48,25 +54,141 @@ class _SystemGeneratedDraftReviewPageState
   late ItineraryDraft _draft = widget.draft;
   bool _isOptimizing = false;
   bool _isReassessingExtension = false;
+  bool _isSavingAccepted = false;
+  String? _acceptedSaveMessage;
   String? _error;
   PreBookedExtensionReassessmentProposal? _extensionProposal;
+  ItineraryDraft? _extensionAssessmentSource;
+  TouristAccountLifecycle? _accountLifecycle;
+  StreamSubscription<void>? _accountSubscription;
+  String? _boundAccountId;
+  int _accountGeneration = 0;
+  int _operationGeneration = 0;
+  bool _accountContextValid = true;
 
-  Future<void> _saveReportedExtensionHistory() async {
-    try {
-      final store =
-          widget.localDraftStore ?? await LocalItineraryDraftStore.open();
-      await store.saveDraft(_draft);
-      if (mounted) {
-        setState(() => _error = 'Extension history saved on this device.');
-      }
-    } on Object catch (error) {
-      if (mounted) {
-        setState(() => _error = 'Could not save extension history: $error');
-      }
+  @override
+  void initState() {
+    super.initState();
+    _accountLifecycle =
+        widget.accountLifecycle ?? TouristAccountLifecycle.trySupabase();
+    _boundAccountId =
+        _accountLifecycle?.accountId ?? widget.localDraftStore?.ownerId;
+    final storeOwner = widget.localDraftStore?.ownerId;
+    if (_accountLifecycle != null &&
+        storeOwner != null &&
+        storeOwner != _accountLifecycle!.accountId) {
+      _accountContextValid = false;
+    }
+    if (_accountLifecycle != null) {
+      _accountSubscription = _accountLifecycle!.changes.listen(
+        (_) => _handleAccountLifecycleChange(),
+      );
     }
   }
 
+  @override
+  void dispose() {
+    _accountSubscription?.cancel();
+    super.dispose();
+  }
+
+  int _beginOperation() => ++_operationGeneration;
+
+  bool _isAccountCurrent() {
+    final lifecycle = _accountLifecycle;
+    if (!_accountContextValid || lifecycle == null) {
+      return _accountContextValid;
+    }
+    if (lifecycle.accountId != _boundAccountId) return false;
+    final storeOwner = widget.localDraftStore?.ownerId;
+    return storeOwner == null || storeOwner == _boundAccountId;
+  }
+
+  bool _isOperationCurrent({
+    required int operation,
+    required int accountGeneration,
+    required String itineraryId,
+  }) =>
+      mounted &&
+      operation == _operationGeneration &&
+      accountGeneration == _accountGeneration &&
+      _isAccountCurrent() &&
+      _draft.id == itineraryId;
+
+  void _handleAccountLifecycleChange() {
+    _accountGeneration++;
+    _operationGeneration++;
+    if (!mounted) return;
+    setState(() {
+      _accountContextValid = false;
+      _isOptimizing = false;
+      _isReassessingExtension = false;
+      _isSavingAccepted = false;
+      _extensionProposal = null;
+      _extensionAssessmentSource = null;
+      _error =
+          'Your account session changed. Reopen this itinerary after signing in again.';
+    });
+  }
+
+  Future<bool> _saveReportedExtensionHistory({
+    required int operation,
+    required int accountGeneration,
+    required String itineraryId,
+  }) async {
+    try {
+      final store =
+          widget.localDraftStore ?? await LocalItineraryDraftStore.open();
+      if (!_isOperationCurrent(
+        operation: operation,
+        accountGeneration: accountGeneration,
+        itineraryId: itineraryId,
+      )) {
+        return false;
+      }
+      if (store.ownerId != null && store.ownerId != _boundAccountId) {
+        throw StateError('The local itinerary belongs to another account.');
+      }
+      await store.saveDraft(_draft);
+      if (_isOperationCurrent(
+        operation: operation,
+        accountGeneration: accountGeneration,
+        itineraryId: itineraryId,
+      )) {
+        setState(() => _error = 'Extension history saved on this device.');
+      }
+      return _isOperationCurrent(
+        operation: operation,
+        accountGeneration: accountGeneration,
+        itineraryId: itineraryId,
+      );
+    } on Object catch (error) {
+      if (_isOperationCurrent(
+        operation: operation,
+        accountGeneration: accountGeneration,
+        itineraryId: itineraryId,
+      )) {
+        setState(() => _error = 'Could not save extension history: $error');
+      }
+      return false;
+    }
+  }
+
+  Future<void> _saveReportedExtensionHistoryFromButton() async {
+    if (!_isAccountCurrent()) return;
+    final operation = _beginOperation();
+    await _saveReportedExtensionHistory(
+      operation: operation,
+      accountGeneration: _accountGeneration,
+      itineraryId: _draft.id,
+    );
+  }
+
   Future<void> _manageReservations() async {
+    if (!_isAccountCurrent()) return;
+    final operation = _beginOperation();
+    final accountGeneration = _accountGeneration;
+    final itineraryId = _draft.id;
     final updated = await Navigator.of(context)
         .push<List<PreBookedReservation>>(
           MaterialPageRoute(
@@ -78,7 +200,12 @@ class _SystemGeneratedDraftReviewPageState
             ),
           ),
         );
-    if (mounted && updated != null) {
+    if (_isOperationCurrent(
+          operation: operation,
+          accountGeneration: accountGeneration,
+          itineraryId: itineraryId,
+        ) &&
+        updated != null) {
       setState(() => _draft = _draft.withPreBookedReservations(updated));
       widget.onReservationsChanged?.call(updated);
     }
@@ -87,9 +214,21 @@ class _SystemGeneratedDraftReviewPageState
   Future<void> _reportAppointmentExtension(
     PreBookedReservation reservation,
   ) async {
-    if (_isReassessingExtension || _isOptimizing) return;
+    if (!_isAccountCurrent() || _isReassessingExtension || _isOptimizing) {
+      return;
+    }
+    final operation = _beginOperation();
+    final accountGeneration = _accountGeneration;
+    final itineraryId = _draft.id;
     final report = await _showExtensionDialog(reservation);
-    if (report == null || !mounted) return;
+    if (report == null ||
+        !_isOperationCurrent(
+          operation: operation,
+          accountGeneration: accountGeneration,
+          itineraryId: itineraryId,
+        )) {
+      return;
+    }
     final acceptedDraft = _draft;
     final reportedAt = DateTime.now().toUtc();
     final revisionId =
@@ -104,14 +243,51 @@ class _SystemGeneratedDraftReviewPageState
     setState(() {
       _draft = reportedDraft;
       _extensionProposal = null;
+      _extensionAssessmentSource = null;
       _isReassessingExtension = true;
       _error =
           'Extension report retained locally. The external arrangement was not changed.';
     });
     widget.onReservationsChanged?.call(reportedDraft.preBookedReservations);
 
+    final historySaved = await _saveReportedExtensionHistory(
+      operation: operation,
+      accountGeneration: accountGeneration,
+      itineraryId: itineraryId,
+    );
+    if (!historySaved) {
+      if (_isOperationCurrent(
+        operation: operation,
+        accountGeneration: accountGeneration,
+        itineraryId: itineraryId,
+      )) {
+        setState(() {
+          _isReassessingExtension = false;
+          _error =
+              'The reported timing remains visible in this session but could not be saved. Retry saving before reassessment.';
+        });
+      }
+      return;
+    }
+    if (_isOperationCurrent(
+      operation: operation,
+      accountGeneration: accountGeneration,
+      itineraryId: itineraryId,
+    )) {
+      setState(() => _extensionAssessmentSource = acceptedDraft);
+    } else {
+      return;
+    }
+
     final workflow = widget.qualifiedWorkflow;
     if (workflow == null) {
+      if (!_isOperationCurrent(
+        operation: operation,
+        accountGeneration: accountGeneration,
+        itineraryId: itineraryId,
+      )) {
+        return;
+      }
       setState(() {
         _isReassessingExtension = false;
         _error =
@@ -128,7 +304,13 @@ class _SystemGeneratedDraftReviewPageState
         reportedAt: reportedAt,
         extensionRevisionId: revisionId,
       );
-      if (!mounted) return;
+      if (!_isOperationCurrent(
+        operation: operation,
+        accountGeneration: accountGeneration,
+        itineraryId: itineraryId,
+      )) {
+        return;
+      }
       if (proposal.extensionRevisionId != revisionId ||
           !_proposalMatchesCurrentDraft(proposal)) {
         throw const QualifiedMogaWorkflowException(
@@ -137,11 +319,95 @@ class _SystemGeneratedDraftReviewPageState
       }
       setState(() {
         _extensionProposal = proposal;
+        _extensionAssessmentSource =
+            proposal.optimization.feasibility == MogaFeasibility.indeterminate
+            ? acceptedDraft
+            : null;
         _isReassessingExtension = false;
         _error = null;
       });
     } on Object catch (error) {
-      if (!mounted) return;
+      if (!_isOperationCurrent(
+        operation: operation,
+        accountGeneration: accountGeneration,
+        itineraryId: itineraryId,
+      )) {
+        return;
+      }
+      setState(() {
+        _isReassessingExtension = false;
+        _error = error.toString();
+      });
+    }
+  }
+
+  Future<void> _retryExtensionReassessment() async {
+    if (!_isAccountCurrent() || _isReassessingExtension || _isOptimizing) {
+      return;
+    }
+    final source = _extensionAssessmentSource;
+    final workflow = widget.qualifiedWorkflow;
+    if (source == null || workflow == null) return;
+    final operation = _beginOperation();
+    final accountGeneration = _accountGeneration;
+    final itineraryId = _draft.id;
+    final revisions = _draft.preBookedReservations
+        .expand((reservation) => reservation.extensionHistory)
+        .where((revision) => revision.itineraryDraftId == source.id)
+        .toList();
+    if (revisions.isEmpty) return;
+    final latestRevision = revisions.last;
+
+    setState(() {
+      _isReassessingExtension = true;
+      _error = null;
+    });
+    try {
+      final proposal = await workflow.reassessExtension(
+        acceptedDraft: source,
+        reservationId: _draft.preBookedReservations
+            .firstWhere(
+              (reservation) => reservation.extensionHistory.any(
+                (revision) => revision.revisionId == latestRevision.revisionId,
+              ),
+            )
+            .id,
+        kind: latestRevision.kind,
+        reportedTiming: latestRevision.reportedTiming,
+        reportedAt: latestRevision.reportedAt,
+        extensionRevisionId: latestRevision.revisionId,
+        reason: latestRevision.reason,
+      );
+      if (!_isOperationCurrent(
+        operation: operation,
+        accountGeneration: accountGeneration,
+        itineraryId: itineraryId,
+      )) {
+        return;
+      }
+      if (proposal.extensionRevisionId != latestRevision.revisionId ||
+          !_proposalMatchesCurrentDraft(proposal)) {
+        throw const QualifiedMogaWorkflowException(
+          'The reassessment proposal does not match the retained extension revision.',
+        );
+      }
+      setState(() {
+        _extensionProposal = proposal;
+        _extensionAssessmentSource =
+            proposal.optimization.feasibility == MogaFeasibility.indeterminate
+            ? source
+            : null;
+        _isReassessingExtension = false;
+        _error = null;
+      });
+    } on Object catch (error) {
+      if (!_isOperationCurrent(
+        operation: operation,
+        accountGeneration: accountGeneration,
+        itineraryId: itineraryId,
+      )) {
+        return;
+      }
       setState(() {
         _isReassessingExtension = false;
         _error = error.toString();
@@ -286,8 +552,31 @@ class _SystemGeneratedDraftReviewPageState
     return value;
   }
 
-  void _acceptExtensionProposal() {
+  Future<void> _acceptExtensionProposal() async {
+    if (!_isAccountCurrent() || _isSavingAccepted) return;
+    final operation = _beginOperation();
+    final accountGeneration = _accountGeneration;
+    final itineraryId = _draft.id;
     final proposal = _extensionProposal;
+    if (proposal != null) {
+      final store = widget.localDraftStore;
+      if (store != null) {
+        final latest = store
+            .readAcceptedItineraries()
+            .where((record) => record.draft.id == _draft.id)
+            .firstOrNull;
+        if ((widget.sourceAcceptedRevision != null &&
+                latest?.revision != widget.sourceAcceptedRevision) ||
+            (latest != null && !_sameCompletionState(latest.draft, _draft))) {
+          setState(() {
+            _extensionProposal = null;
+            _error =
+                'This proposal is stale because the accepted itinerary revision or completed-stop state changed. Reassess the current itinerary before approval.';
+          });
+          return;
+        }
+      }
+    }
     if (proposal == null ||
         proposal.optimization.feasibility != MogaFeasibility.feasible ||
         !_proposalMatchesCurrentDraft(proposal) ||
@@ -309,8 +598,31 @@ class _SystemGeneratedDraftReviewPageState
         ordered.add(_copyStop(stop.first, selectionOrder: ordered.length));
       }
     }
-    ordered.addAll(_draft.stops.where((stop) => !stop.isIncluded));
     final source = proposal.reportedArrangementDraftSnapshot;
+    final completedIds = source.completedStops
+        .map((stop) => stop.destinationId)
+        .toSet();
+    for (final stop in _draft.stops.where(
+      (item) => completedIds.contains(item.destinationId),
+    )) {
+      ordered.add(
+        DraftStop(
+          destinationId: stop.destinationId,
+          destination: stop.destination,
+          selectionOrder: stop.selectionOrder,
+          assignedDay: stop.assignedDay,
+          provenance: stop.provenance,
+          selectedActivityIds: stop.selectedActivityIds,
+          isIncluded: true,
+        ),
+      );
+    }
+    ordered.addAll(
+      _draft.stops.where(
+        (stop) =>
+            !stop.isIncluded && !completedIds.contains(stop.destinationId),
+      ),
+    );
     final applied = ItineraryDraft(
       id: source.id,
       method: source.method,
@@ -321,10 +633,113 @@ class _SystemGeneratedDraftReviewPageState
       stops: ordered,
       selectedCircuits: source.selectedCircuits,
       preBookedReservations: source.preBookedReservations,
+      completedStops: source.completedStops,
       carsRunReference: source.carsRunReference,
       optimizationResult: proposal.optimization,
     );
-    Navigator.of(context).pop(applied);
+    final navigator = Navigator.of(context);
+    try {
+      final store =
+          widget.localDraftStore ?? await LocalItineraryDraftStore.open();
+      if (!_isOperationCurrent(
+            operation: operation,
+            accountGeneration: accountGeneration,
+            itineraryId: itineraryId,
+          ) ||
+          (store.ownerId != null && store.ownerId != _boundAccountId)) {
+        return;
+      }
+      await store.saveAcceptedItinerary(
+        applied,
+        expectedCurrentRevision: widget.sourceAcceptedRevision,
+      );
+    } on Object catch (error) {
+      if (_isOperationCurrent(
+        operation: operation,
+        accountGeneration: accountGeneration,
+        itineraryId: itineraryId,
+      )) {
+        setState(
+          () => _error = 'Could not save the approved revision locally: $error',
+        );
+      }
+      return;
+    }
+    if (!_isOperationCurrent(
+      operation: operation,
+      accountGeneration: accountGeneration,
+      itineraryId: itineraryId,
+    )) {
+      return;
+    }
+    navigator.pop(applied);
+  }
+
+  Future<void> _saveAcceptedItineraryLocally() async {
+    if (!_isAccountCurrent()) return;
+    final result = _draft.optimizationResult;
+    if (_isSavingAccepted ||
+        result is! QualifiedMogaOptimizationResult ||
+        result.feasibility != MogaFeasibility.feasible) {
+      return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() {
+      _isSavingAccepted = true;
+      _acceptedSaveMessage = null;
+      _error = null;
+    });
+    final operation = _beginOperation();
+    final accountGeneration = _accountGeneration;
+    final itineraryId = _draft.id;
+    try {
+      final accepted = _draft.stage == DraftStage.itineraryReview
+          ? _draft
+          : _draft.transitionTo(DraftStage.itineraryReview);
+      final store =
+          widget.localDraftStore ?? await LocalItineraryDraftStore.open();
+      if (!_isOperationCurrent(
+            operation: operation,
+            accountGeneration: accountGeneration,
+            itineraryId: itineraryId,
+          ) ||
+          (store.ownerId != null && store.ownerId != _boundAccountId)) {
+        return;
+      }
+      await store.saveAcceptedItinerary(accepted);
+      if (!_isOperationCurrent(
+        operation: operation,
+        accountGeneration: accountGeneration,
+        itineraryId: itineraryId,
+      )) {
+        return;
+      }
+      const message =
+          'Accepted itinerary saved on this device. Its qualification is historical and has not been refreshed.';
+      setState(() => _acceptedSaveMessage = message);
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(message, key: Key('accepted_itinerary_saved_notice')),
+        ),
+      );
+    } on Object catch (error) {
+      if (!_isOperationCurrent(
+        operation: operation,
+        accountGeneration: accountGeneration,
+        itineraryId: itineraryId,
+      )) {
+        return;
+      }
+      setState(() => _error = 'Could not save the accepted itinerary: $error');
+    } finally {
+      if (_isOperationCurrent(
+        operation: operation,
+        accountGeneration: accountGeneration,
+        itineraryId: itineraryId,
+      )) {
+        setState(() => _isSavingAccepted = false);
+      }
+    }
   }
 
   bool _proposalMatchesCurrentDraft(
@@ -344,8 +759,41 @@ class _SystemGeneratedDraftReviewPageState
     return false;
   }
 
+  bool _sameCompletionState(ItineraryDraft left, ItineraryDraft right) {
+    if (left.completedStops.length != right.completedStops.length) {
+      return false;
+    }
+    return left.completedStops.every(
+      (item) => right.completedStops.any((other) => item.sameAs(other)),
+    );
+  }
+
+  List<MogaConstraintDiagnostic> _infeasibleDiagnostics(
+    QualifiedMogaOptimizationResult result,
+  ) {
+    final diagnostics = <String, MogaConstraintDiagnostic>{};
+    for (final candidate in result.evaluatedCandidates.where(
+      (item) => item.feasibility == MogaFeasibility.infeasible,
+    )) {
+      for (final diagnostic in candidate.constraints.where(
+        (item) => item.status == MogaConstraintStatus.violated,
+      )) {
+        diagnostics.putIfAbsent(
+          '${diagnostic.identity}:${diagnostic.explanation}',
+          () => diagnostic,
+        );
+      }
+    }
+    return diagnostics.values.toList(growable: false);
+  }
+
   Future<void> _optimize() async {
-    if (_isOptimizing || _isReassessingExtension) return;
+    if (!_isAccountCurrent() || _isOptimizing || _isReassessingExtension) {
+      return;
+    }
+    final operation = _beginOperation();
+    final accountGeneration = _accountGeneration;
+    final itineraryId = _draft.id;
     final sourceDraftUpdatedAt = _draft.updatedAt;
     setState(() {
       _isOptimizing = true;
@@ -374,7 +822,12 @@ class _SystemGeneratedDraftReviewPageState
           'MO-GA returned an incomplete or inconsistent route. Your selected destinations remain in the draft.',
         );
       }
-      if (_draft.id != ready.id ||
+      if (!_isOperationCurrent(
+            operation: operation,
+            accountGeneration: accountGeneration,
+            itineraryId: itineraryId,
+          ) ||
+          _draft.id != ready.id ||
           _draft.updatedAt != sourceDraftUpdatedAt ||
           !_sameSelectedIds(_draft, ready)) {
         throw const QualifiedMogaWorkflowException(
@@ -386,10 +839,22 @@ class _SystemGeneratedDraftReviewPageState
         result: result,
       );
       final reordered = _orderedForResult(withResults, result);
-      if (!mounted) return;
+      if (!_isOperationCurrent(
+        operation: operation,
+        accountGeneration: accountGeneration,
+        itineraryId: itineraryId,
+      )) {
+        return;
+      }
       setState(() => _draft = reordered);
     } on Object catch (error) {
-      if (!mounted) return;
+      if (!_isOperationCurrent(
+        operation: operation,
+        accountGeneration: accountGeneration,
+        itineraryId: itineraryId,
+      )) {
+        return;
+      }
       setState(() {
         _error = error.toString().replaceFirst(
           'Draft optimization failed: ',
@@ -397,11 +862,18 @@ class _SystemGeneratedDraftReviewPageState
         );
       });
     } finally {
-      if (mounted) setState(() => _isOptimizing = false);
+      if (_isOperationCurrent(
+        operation: operation,
+        accountGeneration: accountGeneration,
+        itineraryId: itineraryId,
+      )) {
+        setState(() => _isOptimizing = false);
+      }
     }
   }
 
   void _accept() {
+    if (!_isAccountCurrent()) return;
     try {
       final result = _draft.optimizationResult;
       if (result is QualifiedMogaOptimizationResult &&
@@ -421,6 +893,37 @@ class _SystemGeneratedDraftReviewPageState
 
   @override
   Widget build(BuildContext context) {
+    if (!_isAccountCurrent()) {
+      if (_accountContextValid) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _handleAccountLifecycleChange();
+        });
+      }
+      return Scaffold(
+        appBar: AppBar(title: const Text('Itinerary access paused')),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Your account session changed. This itinerary and any pending proposal are hidden. Sign in again to reopen your own saved itineraries.',
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: () => Navigator.of(
+                    context,
+                  ).pushNamedAndRemoveUntil(AppRoutes.landing, (_) => false),
+                  child: const Text('Return to SAMAL NAV'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     final result = _draft.optimizationResult;
     final reservationSchedule = assessReservationOverlaps(
       _draft.preBookedReservations,
@@ -536,7 +1039,7 @@ class _SystemGeneratedDraftReviewPageState
                 key: const Key('save_extension_history_locally'),
                 onPressed: _isReassessingExtension
                     ? null
-                    : _saveReportedExtensionHistory,
+                    : _saveReportedExtensionHistoryFromButton,
                 icon: const Icon(Icons.save_outlined),
                 label: const Text(
                   'Save reported extension history on this device',
@@ -566,10 +1069,30 @@ class _SystemGeneratedDraftReviewPageState
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Text(
-                  _error!,
-                  key: const Key('system_draft_optimization_error'),
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _error!,
+                      key: const Key('system_draft_optimization_error'),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                    if (_extensionAssessmentSource != null &&
+                        widget.qualifiedWorkflow != null)
+                      TextButton(
+                        key: const Key('retry_extension_reassessment'),
+                        onPressed: _isReassessingExtension
+                            ? null
+                            : _retryExtensionReassessment,
+                        child: Text(
+                          _isReassessingExtension
+                              ? 'Retrying reassessment…'
+                              : 'Retry reassessment',
+                        ),
+                      ),
+                  ],
                 ),
               ),
             if (_extensionProposal case final proposal?)
@@ -581,20 +1104,97 @@ class _SystemGeneratedDraftReviewPageState
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Extension proposal: ${proposal.optimization.feasibility.name}',
+                        'Separate proposed revision: ${proposal.optimization.feasibility.name}',
                       ),
+                      Text(
+                        'Accepted itinerary remains unchanged until approval.',
+                      ),
+                      Text(
+                        'Source itinerary: ${proposal.sourceDraftId} · revision ${proposal.sourceDraftUpdatedAt.toIso8601String()}',
+                      ),
+                      if (_draft.preBookedReservations
+                              .where(
+                                (item) => item.id == proposal.arrangementId,
+                              )
+                              .firstOrNull
+                          case final reservation?)
+                        Text(
+                          'Arrangement ${reservation.nameSnapshot}: original ${_timingLabel(reservation.extensionHistory.last.originalTiming)} · previous ${_timingLabel(reservation.extensionHistory.last.previousEffectiveTiming)} · reported ${_timingLabel(reservation.extensionHistory.last.reportedTiming)}',
+                        ),
                       Text(
                         'Affected days: ${proposal.affectedDayNumbers.toList()..sort()}',
                       ),
                       Text(
                         'Protected completed stops: ${proposal.optimization.preservedCompletedStops.length}',
                       ),
+                      if (proposal.optimization.selectedFeasibleCandidate
+                          case final selected?) ...[
+                        Text(
+                          'Proposed distance: ${selected.objectives.totalDistanceKm?.toStringAsFixed(2) ?? 'Unavailable'} km · travel: ${selected.objectives.totalTravelMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min',
+                        ),
+                        Text(
+                          'Proposed mandatory cost: ${selected.qualifiedMandatoryCostTotal?.toStringAsFixed(2) ?? 'Unavailable'} ${selected.mandatoryCostCurrency ?? ''}',
+                        ),
+                        for (final day in selected.days.where(
+                          (day) => proposal.affectedDayNumbers.contains(
+                            day.dayNumber,
+                          ),
+                        ))
+                          Text(
+                            'Day ${day.dayNumber}: workload ${day.scheduledWorkloadMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min · remaining ${day.remainingCapacityMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min · visits ${day.destinationIds.map(_destinationName).join(', ')}',
+                          ),
+                        for (final leg
+                            in selected.days
+                                .where(
+                                  (day) => proposal.affectedDayNumbers.contains(
+                                    day.dayNumber,
+                                  ),
+                                )
+                                .expand((day) => day.routeLegs))
+                          Text(
+                            'Proposed segment ${leg.from.identity} → ${leg.to.identity}: ${leg.isQualified ? '${leg.distanceKm!.toStringAsFixed(2)} km · ${leg.durationMinutes!.toStringAsFixed(0)} min' : 'Unavailable (${leg.reason})'}',
+                          ),
+                      ],
+                      if (proposal.optimization.reviewableIndeterminateCandidate
+                          case final uncertain?)
+                        Text(
+                          'Proposed result is Indeterminate; no confirmed feasible itinerary can be created from it. Affected days: ${uncertain.days.where((day) => proposal.affectedDayNumbers.contains(day.dayNumber)).map((day) => day.dayNumber).join(', ')}.',
+                        ),
+                      if (proposal.optimization.feasibility ==
+                          MogaFeasibility.infeasible) ...[
+                        const Text(
+                          'No candidate in this search satisfies the protected schedule constraints. The result does not claim global infeasibility.',
+                        ),
+                        for (final diagnostic in _infeasibleDiagnostics(
+                          proposal.optimization,
+                        ))
+                          Text(
+                            diagnostic.explanation,
+                            key: Key(
+                              'infeasible_extension_diagnostic_${diagnostic.identity}',
+                            ),
+                          ),
+                      ],
                       for (final candidate in [
                         proposal.optimization.selectedFeasibleCandidate,
                         proposal.optimization.reviewableIndeterminateCandidate,
                       ].whereType<QualifiedMogaCandidate>())
                         for (final diagnostic in candidate.constraints)
                           Text(diagnostic.explanation),
+                      if (proposal.optimization.feasibility ==
+                              MogaFeasibility.indeterminate &&
+                          _extensionAssessmentSource != null)
+                        TextButton(
+                          key: const Key('retry_extension_reassessment'),
+                          onPressed: _isReassessingExtension
+                              ? null
+                              : _retryExtensionReassessment,
+                          child: Text(
+                            _isReassessingExtension
+                                ? 'Retrying reassessment…'
+                                : 'Retry reassessment',
+                          ),
+                        ),
                       Wrap(
                         spacing: 8,
                         children: [
@@ -616,6 +1216,7 @@ class _SystemGeneratedDraftReviewPageState
                             ),
                             onPressed: () => setState(() {
                               _extensionProposal = null;
+                              _extensionAssessmentSource = null;
                               _error =
                                   'Schedule proposal rejected. The reported arrangement revision remains saved in this draft history.';
                             }),
@@ -642,7 +1243,7 @@ class _SystemGeneratedDraftReviewPageState
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 12),
                 child: Text(
-                  'This is an unoptimized draft. MO-GA will run only when you choose the action below. A valid supplied origin is used for the first assigned day; without one, that inbound leg is omitted.',
+                  'This is an unoptimized draft. Qualified route and schedule evidence is prepared only when you choose the action below. Missing origins or route legs remain unavailable; no geometric substitute is used.',
                 ),
               ),
               if (_draft.method == PlanningMethod.systemGenerated)
@@ -687,6 +1288,30 @@ class _SystemGeneratedDraftReviewPageState
               const Text(
                 'Review the proposed route. Accepting returns this itinerary to the caller as an in-memory review result; it is not saved or marked completed.',
               ),
+              if (_acceptedSaveMessage case final message?)
+                Text(
+                  message,
+                  key: const Key('accepted_itinerary_saved_inline_notice'),
+                ),
+              if (result is QualifiedMogaOptimizationResult &&
+                  result.feasibility == MogaFeasibility.feasible)
+                OutlinedButton.icon(
+                  key: const Key('approve_and_save_accepted_itinerary'),
+                  onPressed: _isSavingAccepted
+                      ? null
+                      : _saveAcceptedItineraryLocally,
+                  icon: _isSavingAccepted
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.save_outlined),
+                  label: Text(
+                    _isSavingAccepted
+                        ? 'Saving accepted itinerary'
+                        : 'Approve and save on this device',
+                  ),
+                ),
               FilledButton.icon(
                 key: const Key('accept_system_optimized_itinerary'),
                 onPressed:
@@ -850,6 +1475,9 @@ class _SystemGeneratedDraftReviewPageState
                   'Planned visit time: ${totalVisitMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min',
                 ),
                 Text(
+                  'Protected service: ${_sumKnown(candidate.days.map((day) => day.protectedServiceMinutes))?.toStringAsFixed(0) ?? 'Unavailable'} min',
+                ),
+                Text(
                   'Required waiting: ${totalWaitingMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min',
                 ),
                 Text(
@@ -858,12 +1486,18 @@ class _SystemGeneratedDraftReviewPageState
                 Text(
                   'Pre-Booked arrangements: ${result.preservedPreBookedSnapshots.length}',
                 ),
+                if (result.preservedPreBookedSnapshots.isNotEmpty)
+                  for (final reservation in result.preservedPreBookedSnapshots)
+                    Text(
+                      'Arrangement ${reservation.id}: ${reservation.nameSnapshot} · ${preBookedReservationTypeLabel(reservation)} · ${preBookedScheduleLabel(reservation)}',
+                    ),
                 Text(
                   'Mandatory cost: ${candidate.qualifiedMandatoryCostTotal?.toStringAsFixed(2) ?? 'Unavailable'} ${candidate.mandatoryCostCurrency ?? ''}',
                 ),
                 Text(
                   'Budget maximum: ${candidate.effectiveMaximumBudget?.toStringAsFixed(2) ?? 'Unavailable'} ${candidate.mandatoryCostCurrency ?? ''}',
                 ),
+                Text('Remaining budget: ${_remainingBudget(candidate)}'),
                 if (result.routeProviderIdentifier != null)
                   Text(
                     'Qualified route legs: ${result.preparedRouteCount ?? 0}',
@@ -905,28 +1539,55 @@ class _SystemGeneratedDraftReviewPageState
                     'Daily origin: ${day.routeLegs.isEmpty ? 'Unavailable' : day.routeLegs.first.from.identity}',
                   ),
                   Text(
+                    'Daily start: ${_draft.trip.dailyStartMinute == null ? 'Unavailable' : _formatMinute(_draft.trip.dailyStartMinute!.toDouble())}',
+                  ),
+                  Text(
                     'Daily capacity: ${day.availableCapacityMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min',
                   ),
                   Text(
                     'Travel distance: ${day.travelDistanceKm?.toStringAsFixed(2) ?? 'Unavailable'} km',
                   ),
                   Text(
-                    'Travel: ${day.travelMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min · Visits: ${day.visitMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min · Waiting: ${day.requiredWaitingMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min',
+                    'Qualified travel: ${day.travelMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min',
+                  ),
+                  Text(
+                    'Flexible visits: ${day.flexibleVisitMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min',
+                  ),
+                  Text(
+                    'Protected service: ${day.protectedServiceMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min',
+                  ),
+                  Text(
+                    'Required waiting: ${day.requiredWaitingMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min',
+                  ),
+                  Text(
+                    'Combined visit and protected service total (accommodation service is included in protected service): ${day.visitMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min',
                   ),
                   Text(
                     'Scheduled workload: ${day.scheduledWorkloadMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min · Remaining: ${day.remainingCapacityMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min · Utilization: ${_formatUtilization(day.utilization)}',
                   ),
                   for (final stop in day.stops)
                     Text(
-                      '${_destinationName(stop.destinationId)}: arrive ${_formatMinute(stop.arrivalMinute)}, visit ${_formatMinute(stop.visitStartMinute)}–${_formatMinute(stop.visitEndMinute)} · stay ${stop.visitMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min',
+                      '${_destinationName(stop.destinationId)} (Day ${stop.dayNumber}): arrive ${_formatMinute(stop.arrivalMinute)}, scheduled start ${_formatMinute(stop.visitStartMinute)}, complete/depart ${_formatMinute(stop.visitEndMinute)} · stay ${stop.visitMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min',
                     ),
                   for (final commitment in day.protectedCommitments)
                     Text(
-                      'Pre-Booked ${commitment.arrangementId}: arrive ${_formatMinute(commitment.arrivalMinute)}, fixed ${_formatMinute(commitment.fixedStartMinute)}–${_formatMinute(commitment.fixedEndMinute)}, wait ${commitment.requiredWaitingMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min',
+                      'Protected ${_reservationName(commitment.arrangementId)} (${commitment.arrangementId}): arrive ${_formatMinute(commitment.arrivalMinute)}, fixed service ${_formatMinute(commitment.fixedStartMinute)}–${_formatMinute(commitment.fixedEndMinute)} · duration ${commitment.durationMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min · wait ${commitment.requiredWaitingMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min',
+                    ),
+                  for (final event in day.accommodationEvents)
+                    Text(
+                      'Accommodation ${event.kind.name} ${_reservationName(event.reservationId)} (${event.reservationId}): arrive ${_formatMinute(event.arrivalMinute)}, actual scheduled service ${_formatMinute(event.serviceStartMinute)}–${_formatMinute(event.completionMinute)} · service duration ${event.serviceMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min · wait ${event.requiredWaitingMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min · ${event.semantics.name} boundary ${_formatMinute(event.boundaryMinute)} · ${event.evidenceSource ?? 'evidence unavailable'}',
+                    ),
+                  for (final movement in day.overnightMovements)
+                    Text(
+                      'Overnight movement ${movement.movementId}: ${movement.fromEndpointIdentity} → ${movement.toEndpointIdentity} · ${movement.distanceKm?.toStringAsFixed(2) ?? 'Unavailable'} km, ${movement.durationMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min',
                     ),
                   for (final leg in day.routeLegs)
                     Text(
                       'Route ${leg.from.identity} → ${leg.to.identity} · ${leg.mode.value}: ${leg.isQualified ? '${leg.distanceKm!.toStringAsFixed(2)} km, ${leg.durationMinutes!.toStringAsFixed(0)} min · qualified' : 'Unavailable (${leg.reason})'}',
+                    ),
+                  if (day.overnightMovements.isNotEmpty)
+                    const Text(
+                      'Overnight movements above are separate qualified transfers; they are not ordinary daytime occupancy.',
                     ),
                   for (final diagnostic in day.diagnostics)
                     Text(diagnostic.explanation),
@@ -950,6 +1611,34 @@ class _SystemGeneratedDraftReviewPageState
       if (stop.destinationId == id) return stop.destination.name;
     }
     return id;
+  }
+
+  String _reservationName(String id) =>
+      _draft.preBookedReservations
+          .where((reservation) => reservation.id == id)
+          .firstOrNull
+          ?.nameSnapshot ??
+      id;
+
+  static double? _sumKnown(Iterable<double?> values) {
+    var sum = 0.0;
+    for (final value in values) {
+      if (value == null || !value.isFinite) return null;
+      sum += value;
+    }
+    return sum;
+  }
+
+  static String _remainingBudget(QualifiedMogaCandidate candidate) {
+    final maximum = candidate.effectiveMaximumBudget;
+    final cost = candidate.qualifiedMandatoryCostTotal;
+    if (maximum == null ||
+        cost == null ||
+        !maximum.isFinite ||
+        !cost.isFinite) {
+      return 'Unavailable';
+    }
+    return '${(maximum - cost).toStringAsFixed(2)} ${candidate.mandatoryCostCurrency ?? ''}';
   }
 
   Widget _buildDay({
