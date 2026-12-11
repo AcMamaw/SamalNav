@@ -13,6 +13,8 @@ import '../../models/pre_booked_reservation.dart';
 import '../../services/establishment_directory_repository.dart';
 import '../../services/local_itinerary_draft_store.dart';
 import '../../services/tourist_account_lifecycle.dart';
+import '../../theme/tourist_planning_theme.dart';
+import '../../widgets/planning_content_frame.dart';
 import 'pre_booked_reservations_page.dart';
 
 typedef SystemDraftOptimizer =
@@ -893,6 +895,13 @@ class _SystemGeneratedDraftReviewPageState
 
   @override
   Widget build(BuildContext context) {
+    return Theme(
+      data: TouristPlanningTheme.light,
+      child: Builder(builder: _buildPage),
+    );
+  }
+
+  Widget _buildPage(BuildContext context) {
     if (!_isAccountCurrent()) {
       if (_accountContextValid) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -939,251 +948,151 @@ class _SystemGeneratedDraftReviewPageState
         ),
       ),
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            _buildTripSummary(),
-            if (_draft.selectedCircuits.isNotEmpty)
-              Card(
-                key: const Key('review_selected_circuits'),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Selected tourism circuits (geographic groupings)',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      for (final circuit in _draft.selectedCircuits)
-                        Text('${circuit.name} · ${circuit.id}'),
-                    ],
-                  ),
-                ),
-              ),
-            Card(
-              child: ListTile(
-                key: const Key('manage_review_prebooked'),
-                leading: const Icon(Icons.event_note),
-                title: const Text('Pre-Booked arrangements'),
-                subtitle: Text(
-                  _draft.preBookedReservations.isEmpty
-                      ? 'Optional · none added'
-                      : '${_draft.preBookedReservations.length} tourist-reported arrangement(s)',
-                ),
-                trailing: const Icon(Icons.chevron_right),
-                onTap:
-                    result == null && !_isOptimizing && !_isReassessingExtension
-                    ? _manageReservations
-                    : null,
-              ),
-            ),
-            for (final reservation in _draft.preBookedReservations)
-              ListTile(
-                key: Key('review_prebooked_${reservation.id}'),
-                leading: const Icon(Icons.event_note),
-                title: Text(reservation.nameSnapshot),
-                subtitle: Text(
-                  '${preBookedReservationTypeLabel(reservation)} · ${preBookedScheduleLabel(reservation)}\n'
-                  '${reservation.locationSnapshot ?? 'Location unresolved'}'
-                  '${reservation.latitude == null ? ' · coordinates unresolved; route feasibility unknown' : ''}'
-                  '${reservationSchedule.knownOverlaps.any((overlap) => overlap.firstReservationId == reservation.id || overlap.secondReservationId == reservation.id) ? ' · known schedule overlap' : ''}'
-                  '${reservationSchedule.unassessedReservationIds.contains(reservation.id) ? ' · full timing unknown' : ''}\n'
-                  '$reservationVerificationLabel',
-                ),
-                isThreeLine: true,
-              ),
-            for (final reservation in _draft.preBookedReservations)
-              if (reservation.type == PreBookedReservationType.accommodation)
-                const Padding(
-                  padding: EdgeInsets.only(left: 16, bottom: 8),
-                  child: Text(
-                    'Accommodation timing extension entry requires check-in/check-out revision input, which is not available in this form.',
-                  ),
-                )
-              else
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    key: Key('report_extension_${reservation.id}'),
-                    onPressed: _isOptimizing || _isReassessingExtension
-                        ? null
-                        : () => _reportAppointmentExtension(reservation),
-                    icon: const Icon(Icons.update),
-                    label: Text(
-                      'Report updated timing for ${reservation.nameSnapshot}',
+        child: PlanningContentFrame(
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              _buildTripSummary(),
+              if (_draft.selectedCircuits.isNotEmpty)
+                Card(
+                  key: const Key('review_selected_circuits'),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Selected tourism circuits (geographic groupings)',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        for (final circuit in _draft.selectedCircuits)
+                          Text('${circuit.name} · ${circuit.id}'),
+                      ],
                     ),
                   ),
                 ),
-            for (final reservation in _draft.preBookedReservations)
-              for (final revision in reservation.extensionHistory)
-                ListTile(
-                  key: Key('extension_history_${revision.revisionId}'),
-                  leading: const Icon(Icons.history),
-                  title: Text(
-                    '${reservation.nameSnapshot} · ${revision.kind.name} extension #${revision.sequence}',
-                  ),
+              Card(
+                child: ListTile(
+                  key: const Key('manage_review_prebooked'),
+                  leading: const Icon(Icons.event_note),
+                  title: const Text('Pre-Booked arrangements'),
                   subtitle: Text(
-                    'Original: ${_timingLabel(revision.originalTiming)}\n'
-                    'Previous: ${_timingLabel(revision.previousEffectiveTiming)}\n'
-                    'Tourist reported: ${_timingLabel(revision.reportedTiming)}\n'
-                    'Reported ${revision.reportedAt.toLocal()}. External arrangement unchanged.',
+                    _draft.preBookedReservations.isEmpty
+                        ? 'Optional · none added'
+                        : '${_draft.preBookedReservations.length} tourist-reported arrangement(s)',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap:
+                      result == null &&
+                          !_isOptimizing &&
+                          !_isReassessingExtension
+                      ? _manageReservations
+                      : null,
+                ),
+              ),
+              for (final reservation in _draft.preBookedReservations)
+                ListTile(
+                  key: Key('review_prebooked_${reservation.id}'),
+                  leading: const Icon(Icons.event_note),
+                  title: Text(reservation.nameSnapshot),
+                  subtitle: Text(
+                    '${preBookedReservationTypeLabel(reservation)} · ${preBookedScheduleLabel(reservation)}\n'
+                    '${reservation.locationSnapshot ?? 'Location unresolved'}'
+                    '${reservation.latitude == null ? ' · coordinates unresolved; route feasibility unknown' : ''}'
+                    '${reservationSchedule.knownOverlaps.any((overlap) => overlap.firstReservationId == reservation.id || overlap.secondReservationId == reservation.id) ? ' · known schedule overlap' : ''}'
+                    '${reservationSchedule.unassessedReservationIds.contains(reservation.id) ? ' · full timing unknown' : ''}\n'
+                    '$reservationVerificationLabel',
                   ),
                   isThreeLine: true,
                 ),
-            if (_draft.optimizationResult == null &&
-                _draft.preBookedReservations.any(
-                  (item) => item.extensionHistory.isNotEmpty,
-                ))
-              OutlinedButton.icon(
-                key: const Key('save_extension_history_locally'),
-                onPressed: _isReassessingExtension
-                    ? null
-                    : _saveReportedExtensionHistoryFromButton,
-                icon: const Icon(Icons.save_outlined),
-                label: const Text(
-                  'Save reported extension history on this device',
-                ),
-              ),
-            const SizedBox(height: 12),
-            const Text(
-              'Selected destinations',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-            ),
-            for (final stop in ([
-              ..._draft.stops,
-            ]..sort((a, b) => a.selectionOrder.compareTo(b.selectionOrder))))
-              ListTile(
-                key: Key('system_draft_stop_${stop.destinationId}'),
-                leading: Icon(
-                  stop.isIncluded
-                      ? Icons.place_outlined
-                      : Icons.remove_circle_outline,
-                ),
-                title: Text(stop.destination.name),
-                subtitle: Text(
-                  '${stop.isIncluded ? 'Selected' : 'Not included'}'
-                  '${_draft.trip.durationDays > 1 ? ' · Assigned day ${stop.assignedDay}' : ''}',
-                ),
-              ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _error!,
-                      key: const Key('system_draft_optimization_error'),
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
+              for (final reservation in _draft.preBookedReservations)
+                if (reservation.type == PreBookedReservationType.accommodation)
+                  const Padding(
+                    padding: EdgeInsets.only(left: 16, bottom: 8),
+                    child: Text(
+                      'Accommodation timing extension entry requires check-in/check-out revision input, which is not available in this form.',
+                    ),
+                  )
+                else
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      key: Key('report_extension_${reservation.id}'),
+                      onPressed: _isOptimizing || _isReassessingExtension
+                          ? null
+                          : () => _reportAppointmentExtension(reservation),
+                      icon: const Icon(Icons.update),
+                      label: Text(
+                        'Report updated timing for ${reservation.nameSnapshot}',
                       ),
                     ),
-                    if (_extensionAssessmentSource != null &&
-                        widget.qualifiedWorkflow != null)
-                      TextButton(
-                        key: const Key('retry_extension_reassessment'),
-                        onPressed: _isReassessingExtension
-                            ? null
-                            : _retryExtensionReassessment,
-                        child: Text(
-                          _isReassessingExtension
-                              ? 'Retrying reassessment…'
-                              : 'Retry reassessment',
-                        ),
-                      ),
-                  ],
+                  ),
+              for (final reservation in _draft.preBookedReservations)
+                for (final revision in reservation.extensionHistory)
+                  ListTile(
+                    key: Key('extension_history_${revision.revisionId}'),
+                    leading: const Icon(Icons.history),
+                    title: Text(
+                      '${reservation.nameSnapshot} · ${revision.kind.name} extension #${revision.sequence}',
+                    ),
+                    subtitle: Text(
+                      'Original: ${_timingLabel(revision.originalTiming)}\n'
+                      'Previous: ${_timingLabel(revision.previousEffectiveTiming)}\n'
+                      'Tourist reported: ${_timingLabel(revision.reportedTiming)}\n'
+                      'Reported ${revision.reportedAt.toLocal()}. External arrangement unchanged.',
+                    ),
+                    isThreeLine: true,
+                  ),
+              if (_draft.optimizationResult == null &&
+                  _draft.preBookedReservations.any(
+                    (item) => item.extensionHistory.isNotEmpty,
+                  ))
+                OutlinedButton.icon(
+                  key: const Key('save_extension_history_locally'),
+                  onPressed: _isReassessingExtension
+                      ? null
+                      : _saveReportedExtensionHistoryFromButton,
+                  icon: const Icon(Icons.save_outlined),
+                  label: const Text(
+                    'Save reported extension history on this device',
+                  ),
                 ),
+              const SizedBox(height: 12),
+              const Text(
+                'Selected destinations',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
               ),
-            if (_extensionProposal case final proposal?)
-              Card(
-                key: const Key('extension_schedule_proposal'),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
+              for (final stop in ([
+                ..._draft.stops,
+              ]..sort((a, b) => a.selectionOrder.compareTo(b.selectionOrder))))
+                ListTile(
+                  key: Key('system_draft_stop_${stop.destinationId}'),
+                  leading: Icon(
+                    stop.isIncluded
+                        ? Icons.place_outlined
+                        : Icons.remove_circle_outline,
+                  ),
+                  title: Text(stop.destination.name),
+                  subtitle: Text(
+                    '${stop.isIncluded ? 'Selected' : 'Not included'}'
+                    '${_draft.trip.durationDays > 1 ? ' · Assigned day ${stop.assignedDay}' : ''}',
+                  ),
+                ),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Separate proposed revision: ${proposal.optimization.feasibility.name}',
-                      ),
-                      Text(
-                        'Accepted itinerary remains unchanged until approval.',
-                      ),
-                      Text(
-                        'Source itinerary: ${proposal.sourceDraftId} · revision ${proposal.sourceDraftUpdatedAt.toIso8601String()}',
-                      ),
-                      if (_draft.preBookedReservations
-                              .where(
-                                (item) => item.id == proposal.arrangementId,
-                              )
-                              .firstOrNull
-                          case final reservation?)
-                        Text(
-                          'Arrangement ${reservation.nameSnapshot}: original ${_timingLabel(reservation.extensionHistory.last.originalTiming)} · previous ${_timingLabel(reservation.extensionHistory.last.previousEffectiveTiming)} · reported ${_timingLabel(reservation.extensionHistory.last.reportedTiming)}',
+                        _error!,
+                        key: const Key('system_draft_optimization_error'),
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
                         ),
-                      Text(
-                        'Affected days: ${proposal.affectedDayNumbers.toList()..sort()}',
                       ),
-                      Text(
-                        'Protected completed stops: ${proposal.optimization.preservedCompletedStops.length}',
-                      ),
-                      if (proposal.optimization.selectedFeasibleCandidate
-                          case final selected?) ...[
-                        Text(
-                          'Proposed distance: ${selected.objectives.totalDistanceKm?.toStringAsFixed(2) ?? 'Unavailable'} km · travel: ${selected.objectives.totalTravelMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min',
-                        ),
-                        Text(
-                          'Proposed mandatory cost: ${selected.qualifiedMandatoryCostTotal?.toStringAsFixed(2) ?? 'Unavailable'} ${selected.mandatoryCostCurrency ?? ''}',
-                        ),
-                        for (final day in selected.days.where(
-                          (day) => proposal.affectedDayNumbers.contains(
-                            day.dayNumber,
-                          ),
-                        ))
-                          Text(
-                            'Day ${day.dayNumber}: workload ${day.scheduledWorkloadMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min · remaining ${day.remainingCapacityMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min · visits ${day.destinationIds.map(_destinationName).join(', ')}',
-                          ),
-                        for (final leg
-                            in selected.days
-                                .where(
-                                  (day) => proposal.affectedDayNumbers.contains(
-                                    day.dayNumber,
-                                  ),
-                                )
-                                .expand((day) => day.routeLegs))
-                          Text(
-                            'Proposed segment ${leg.from.identity} → ${leg.to.identity}: ${leg.isQualified ? '${leg.distanceKm!.toStringAsFixed(2)} km · ${leg.durationMinutes!.toStringAsFixed(0)} min' : 'Unavailable (${leg.reason})'}',
-                          ),
-                      ],
-                      if (proposal.optimization.reviewableIndeterminateCandidate
-                          case final uncertain?)
-                        Text(
-                          'Proposed result is Indeterminate; no confirmed feasible itinerary can be created from it. Affected days: ${uncertain.days.where((day) => proposal.affectedDayNumbers.contains(day.dayNumber)).map((day) => day.dayNumber).join(', ')}.',
-                        ),
-                      if (proposal.optimization.feasibility ==
-                          MogaFeasibility.infeasible) ...[
-                        const Text(
-                          'No candidate in this search satisfies the protected schedule constraints. The result does not claim global infeasibility.',
-                        ),
-                        for (final diagnostic in _infeasibleDiagnostics(
-                          proposal.optimization,
-                        ))
-                          Text(
-                            diagnostic.explanation,
-                            key: Key(
-                              'infeasible_extension_diagnostic_${diagnostic.identity}',
-                            ),
-                          ),
-                      ],
-                      for (final candidate in [
-                        proposal.optimization.selectedFeasibleCandidate,
-                        proposal.optimization.reviewableIndeterminateCandidate,
-                      ].whereType<QualifiedMogaCandidate>())
-                        for (final diagnostic in candidate.constraints)
-                          Text(diagnostic.explanation),
-                      if (proposal.optimization.feasibility ==
-                              MogaFeasibility.indeterminate &&
-                          _extensionAssessmentSource != null)
+                      if (_extensionAssessmentSource != null &&
+                          widget.qualifiedWorkflow != null)
                         TextButton(
                           key: const Key('retry_extension_reassessment'),
                           onPressed: _isReassessingExtension
@@ -1195,146 +1104,253 @@ class _SystemGeneratedDraftReviewPageState
                                 : 'Retry reassessment',
                           ),
                         ),
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          FilledButton(
-                            key: const Key(
-                              'accept_extension_schedule_proposal',
-                            ),
-                            onPressed:
-                                proposal.optimization.feasibility ==
-                                        MogaFeasibility.feasible &&
-                                    _proposalMatchesCurrentDraft(proposal)
-                                ? _acceptExtensionProposal
-                                : null,
-                            child: const Text('Approve proposed schedule'),
-                          ),
-                          TextButton(
-                            key: const Key(
-                              'reject_extension_schedule_proposal',
-                            ),
-                            onPressed: () => setState(() {
-                              _extensionProposal = null;
-                              _extensionAssessmentSource = null;
-                              _error =
-                                  'Schedule proposal rejected. The reported arrangement revision remains saved in this draft history.';
-                            }),
-                            child: const Text('Reject proposal'),
-                          ),
-                        ],
-                      ),
                     ],
                   ),
                 ),
-              ),
-            if (result == null) ...[
-              if (_draft.preBookedReservations.isNotEmpty &&
-                  widget.qualifiedWorkflow == null)
-                const Card(
-                  key: Key('reservation_optimization_guard'),
+              if (_extensionProposal case final proposal?)
+                Card(
+                  key: const Key('extension_schedule_proposal'),
                   child: Padding(
-                    padding: EdgeInsets.all(12),
-                    child: Text(
-                      'Optimization is unavailable for this draft because the current MO-GA does not account for Pre-Booked schedules. Your reservations and destinations remain in this review.',
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Separate proposed revision: ${proposal.optimization.feasibility.name}',
+                        ),
+                        Text(
+                          'Accepted itinerary remains unchanged until approval.',
+                        ),
+                        Text(
+                          'Source itinerary: ${proposal.sourceDraftId} · revision ${proposal.sourceDraftUpdatedAt.toIso8601String()}',
+                        ),
+                        if (_draft.preBookedReservations
+                                .where(
+                                  (item) => item.id == proposal.arrangementId,
+                                )
+                                .firstOrNull
+                            case final reservation?)
+                          Text(
+                            'Arrangement ${reservation.nameSnapshot}: original ${_timingLabel(reservation.extensionHistory.last.originalTiming)} · previous ${_timingLabel(reservation.extensionHistory.last.previousEffectiveTiming)} · reported ${_timingLabel(reservation.extensionHistory.last.reportedTiming)}',
+                          ),
+                        Text(
+                          'Affected days: ${proposal.affectedDayNumbers.toList()..sort()}',
+                        ),
+                        Text(
+                          'Protected completed stops: ${proposal.optimization.preservedCompletedStops.length}',
+                        ),
+                        if (proposal.optimization.selectedFeasibleCandidate
+                            case final selected?) ...[
+                          Text(
+                            'Proposed distance: ${selected.objectives.totalDistanceKm?.toStringAsFixed(2) ?? 'Unavailable'} km · travel: ${selected.objectives.totalTravelMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min',
+                          ),
+                          Text(
+                            'Proposed mandatory cost: ${selected.qualifiedMandatoryCostTotal?.toStringAsFixed(2) ?? 'Unavailable'} ${selected.mandatoryCostCurrency ?? ''}',
+                          ),
+                          for (final day in selected.days.where(
+                            (day) => proposal.affectedDayNumbers.contains(
+                              day.dayNumber,
+                            ),
+                          ))
+                            Text(
+                              'Day ${day.dayNumber}: workload ${day.scheduledWorkloadMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min · remaining ${day.remainingCapacityMinutes?.toStringAsFixed(0) ?? 'Unavailable'} min · visits ${day.destinationIds.map(_destinationName).join(', ')}',
+                            ),
+                          for (final leg
+                              in selected.days
+                                  .where(
+                                    (day) => proposal.affectedDayNumbers
+                                        .contains(day.dayNumber),
+                                  )
+                                  .expand((day) => day.routeLegs))
+                            Text(
+                              'Proposed segment ${leg.from.identity} → ${leg.to.identity}: ${leg.isQualified ? '${leg.distanceKm!.toStringAsFixed(2)} km · ${leg.durationMinutes!.toStringAsFixed(0)} min' : 'Unavailable (${leg.reason})'}',
+                            ),
+                        ],
+                        if (proposal
+                                .optimization
+                                .reviewableIndeterminateCandidate
+                            case final uncertain?)
+                          Text(
+                            'Proposed result is Indeterminate; no confirmed feasible itinerary can be created from it. Affected days: ${uncertain.days.where((day) => proposal.affectedDayNumbers.contains(day.dayNumber)).map((day) => day.dayNumber).join(', ')}.',
+                          ),
+                        if (proposal.optimization.feasibility ==
+                            MogaFeasibility.infeasible) ...[
+                          const Text(
+                            'No candidate in this search satisfies the protected schedule constraints. The result does not claim global infeasibility.',
+                          ),
+                          for (final diagnostic in _infeasibleDiagnostics(
+                            proposal.optimization,
+                          ))
+                            Text(
+                              diagnostic.explanation,
+                              key: Key(
+                                'infeasible_extension_diagnostic_${diagnostic.identity}',
+                              ),
+                            ),
+                        ],
+                        for (final candidate in [
+                          proposal.optimization.selectedFeasibleCandidate,
+                          proposal
+                              .optimization
+                              .reviewableIndeterminateCandidate,
+                        ].whereType<QualifiedMogaCandidate>())
+                          for (final diagnostic in candidate.constraints)
+                            Text(diagnostic.explanation),
+                        if (proposal.optimization.feasibility ==
+                                MogaFeasibility.indeterminate &&
+                            _extensionAssessmentSource != null)
+                          TextButton(
+                            key: const Key('retry_extension_reassessment'),
+                            onPressed: _isReassessingExtension
+                                ? null
+                                : _retryExtensionReassessment,
+                            child: Text(
+                              _isReassessingExtension
+                                  ? 'Retrying reassessment…'
+                                  : 'Retry reassessment',
+                            ),
+                          ),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            FilledButton(
+                              key: const Key(
+                                'accept_extension_schedule_proposal',
+                              ),
+                              onPressed:
+                                  proposal.optimization.feasibility ==
+                                          MogaFeasibility.feasible &&
+                                      _proposalMatchesCurrentDraft(proposal)
+                                  ? _acceptExtensionProposal
+                                  : null,
+                              child: const Text('Approve proposed schedule'),
+                            ),
+                            TextButton(
+                              key: const Key(
+                                'reject_extension_schedule_proposal',
+                              ),
+                              onPressed: () => setState(() {
+                                _extensionProposal = null;
+                                _extensionAssessmentSource = null;
+                                _error =
+                                    'Schedule proposal rejected. The reported arrangement revision remains saved in this draft history.';
+                              }),
+                              child: const Text('Reject proposal'),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
                 ),
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 12),
-                child: Text(
-                  'This is an unoptimized draft. Qualified route and schedule evidence is prepared only when you choose the action below. Missing origins or route legs remain unavailable; no geometric substitute is used.',
-                ),
-              ),
-              if (_draft.method == PlanningMethod.systemGenerated)
+              if (result == null) ...[
+                if (_draft.preBookedReservations.isNotEmpty &&
+                    widget.qualifiedWorkflow == null)
+                  const Card(
+                    key: Key('reservation_optimization_guard'),
+                    child: Padding(
+                      padding: EdgeInsets.all(12),
+                      child: Text(
+                        'Optimization is unavailable for this draft because the current MO-GA does not account for Pre-Booked schedules. Your reservations and destinations remain in this review.',
+                      ),
+                    ),
+                  ),
                 const Padding(
-                  padding: EdgeInsets.only(bottom: 12),
+                  padding: EdgeInsets.symmetric(vertical: 12),
                   child: Text(
-                    'CARS scores are not recalculated during route optimization.',
+                    'This is an unoptimized draft. Qualified route and schedule evidence is prepared only when you choose the action below. Missing origins or route legs remain unavailable; no geometric substitute is used.',
                   ),
                 ),
-              FilledButton.icon(
-                key: const Key('optimize_system_draft'),
-                onPressed:
-                    _isOptimizing ||
-                        _isReassessingExtension ||
-                        (_draft.preBookedReservations.isNotEmpty &&
-                            widget.qualifiedWorkflow == null)
-                    ? null
-                    : _optimize,
-                icon: _isOptimizing
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.route),
-                label: Text(
-                  _draft.preBookedReservations.isNotEmpty &&
-                          widget.qualifiedWorkflow == null
-                      ? 'Optimization unavailable with reservations'
-                      : widget.qualifiedWorkflow == null &&
-                            widget.optimizer == null
-                      ? 'Qualified optimization unavailable'
-                      : _isOptimizing
-                      ? 'Optimizing…'
-                      : _draft.method == PlanningMethod.circuitBased
-                      ? 'Optimize circuit destinations with MO-GA'
-                      : 'Optimize with MO-GA',
-                ),
-              ),
-            ] else ...[
-              _buildOptimizationResult(result),
-              const SizedBox(height: 16),
-              const Text(
-                'Review the proposed route. Accepting returns this itinerary to the caller as an in-memory review result; it is not saved or marked completed.',
-              ),
-              if (_acceptedSaveMessage case final message?)
-                Text(
-                  message,
-                  key: const Key('accepted_itinerary_saved_inline_notice'),
-                ),
-              if (result is QualifiedMogaOptimizationResult &&
-                  result.feasibility == MogaFeasibility.feasible)
-                OutlinedButton.icon(
-                  key: const Key('approve_and_save_accepted_itinerary'),
-                  onPressed: _isSavingAccepted
+                if (_draft.method == PlanningMethod.systemGenerated)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 12),
+                    child: Text(
+                      'CARS scores are not recalculated during route optimization.',
+                    ),
+                  ),
+                FilledButton.icon(
+                  key: const Key('optimize_system_draft'),
+                  onPressed:
+                      _isOptimizing ||
+                          _isReassessingExtension ||
+                          (_draft.preBookedReservations.isNotEmpty &&
+                              widget.qualifiedWorkflow == null)
                       ? null
-                      : _saveAcceptedItineraryLocally,
-                  icon: _isSavingAccepted
+                      : _optimize,
+                  icon: _isOptimizing
                       ? const SizedBox.square(
                           dimension: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Icons.save_outlined),
+                      : const Icon(Icons.route),
                   label: Text(
-                    _isSavingAccepted
-                        ? 'Saving accepted itinerary'
-                        : 'Approve and save on this device',
+                    _draft.preBookedReservations.isNotEmpty &&
+                            widget.qualifiedWorkflow == null
+                        ? 'Optimization unavailable with reservations'
+                        : widget.qualifiedWorkflow == null &&
+                              widget.optimizer == null
+                        ? 'Qualified optimization unavailable'
+                        : _isOptimizing
+                        ? 'Optimizing…'
+                        : _draft.method == PlanningMethod.circuitBased
+                        ? 'Optimize circuit destinations with MO-GA'
+                        : 'Optimize with MO-GA',
                   ),
                 ),
-              FilledButton.icon(
-                key: const Key('accept_system_optimized_itinerary'),
-                onPressed:
-                    result is QualifiedMogaOptimizationResult &&
-                        result.feasibility != MogaFeasibility.feasible
-                    ? null
-                    : _accept,
-                icon: const Icon(Icons.check_circle_outline),
-                label: const Text('Accept itinerary for review'),
-              ),
-              TextButton(
-                onPressed: () => setState(() {
-                  _draft = _draft.transitionTo(
-                    _draft.method == PlanningMethod.systemGenerated
-                        ? DraftStage.recommendationReview
-                        : DraftStage.draftReview,
-                  );
-                  _error = null;
-                }),
-                child: const Text('Discard optimization and return to draft'),
-              ),
+              ] else ...[
+                _buildOptimizationResult(result),
+                const SizedBox(height: 16),
+                const Text(
+                  'Review the proposed route. Accepting returns this itinerary to the caller as an in-memory review result; it is not saved or marked completed.',
+                ),
+                if (_acceptedSaveMessage case final message?)
+                  Text(
+                    message,
+                    key: const Key('accepted_itinerary_saved_inline_notice'),
+                  ),
+                if (result is QualifiedMogaOptimizationResult &&
+                    result.feasibility == MogaFeasibility.feasible)
+                  OutlinedButton.icon(
+                    key: const Key('approve_and_save_accepted_itinerary'),
+                    onPressed: _isSavingAccepted
+                        ? null
+                        : _saveAcceptedItineraryLocally,
+                    icon: _isSavingAccepted
+                        ? const SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.save_outlined),
+                    label: Text(
+                      _isSavingAccepted
+                          ? 'Saving accepted itinerary'
+                          : 'Approve and save on this device',
+                    ),
+                  ),
+                FilledButton.icon(
+                  key: const Key('accept_system_optimized_itinerary'),
+                  onPressed:
+                      result is QualifiedMogaOptimizationResult &&
+                          result.feasibility != MogaFeasibility.feasible
+                      ? null
+                      : _accept,
+                  icon: const Icon(Icons.check_circle_outline),
+                  label: const Text('Accept itinerary for review'),
+                ),
+                TextButton(
+                  onPressed: () => setState(() {
+                    _draft = _draft.transitionTo(
+                      _draft.method == PlanningMethod.systemGenerated
+                          ? DraftStage.recommendationReview
+                          : DraftStage.draftReview,
+                    );
+                    _error = null;
+                  }),
+                  child: const Text('Discard optimization and return to draft'),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

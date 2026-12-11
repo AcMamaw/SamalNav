@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../../config/routes.dart';
 import '../../services/email_verification_service.dart';
 import '../../services/role_service.dart';
+import '../../theme/admin_portal_theme.dart';
 
 class EmailVerificationPage extends StatefulWidget {
   final String email;
@@ -107,42 +108,49 @@ class _EmailVerificationPageState extends State<EmailVerificationPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Verify your email')),
-    body: Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Enter the six-digit verification code sent to ${widget.email}.',
-              ),
-              const SizedBox(height: 20),
-              TextField(
-                controller: _code,
-                keyboardType: TextInputType.number,
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(6),
+  Widget build(BuildContext context) => Theme(
+    data: AdminPortalTheme.lightTheme,
+    child: Scaffold(
+      appBar: AppBar(title: const Text('Verify your email')),
+      body: SingleChildScrollView(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Enter the six-digit verification code sent to ${widget.email}.',
+                  ),
+                  const SizedBox(height: 20),
+                  TextField(
+                    controller: _code,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(6),
+                    ],
+                    decoration: const InputDecoration(
+                      labelText: 'Six-digit code',
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: _working ? null : _verify,
+                    child: Text(_working ? 'Verifying…' : 'Verify email'),
+                  ),
+                  TextButton(
+                    onPressed: _working || _cooldown > 0 ? null : _resend,
+                    child: Text(
+                      _cooldown > 0 ? 'Resend in ${_cooldown}s' : 'Resend code',
+                    ),
+                  ),
                 ],
-                decoration: const InputDecoration(labelText: 'Six-digit code'),
               ),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: _working ? null : _verify,
-                child: Text(_working ? 'Verifying…' : 'Verify email'),
-              ),
-              TextButton(
-                onPressed: _working || _cooldown > 0 ? null : _resend,
-                child: Text(
-                  _cooldown > 0 ? 'Resend in ${_cooldown}s' : 'Resend code',
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),

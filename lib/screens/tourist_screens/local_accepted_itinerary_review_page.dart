@@ -7,6 +7,8 @@ import '../../models/itinerary_draft.dart';
 import '../../models/pre_booked_reservation.dart';
 import '../../services/local_itinerary_draft_store.dart';
 import '../../services/tourist_account_lifecycle.dart';
+import '../../theme/tourist_planning_theme.dart';
+import '../../widgets/planning_content_frame.dart';
 import 'system_generated_draft_review_page.dart';
 
 /// Read-only view of a locally restored historical qualification snapshot.
@@ -109,6 +111,13 @@ class _LocalAcceptedItineraryReviewPageState
 
   @override
   Widget build(BuildContext context) {
+    return Theme(
+      data: TouristPlanningTheme.light,
+      child: Builder(builder: _buildPage),
+    );
+  }
+
+  Widget _buildPage(BuildContext context) {
     if (!_isAccountCurrent()) {
       if (_accountContextValid) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -134,179 +143,188 @@ class _LocalAcceptedItineraryReviewPageState
     final days = _list(candidate['days']);
     return Scaffold(
       appBar: AppBar(title: const Text('Accepted itinerary')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Card(
-            key: const Key('historical_qualification_notice'),
-            child: const Padding(
-              padding: EdgeInsets.all(12),
-              child: Text(
-                'Restored historical result. Its evidence has not been requalified for current execution.',
-              ),
-            ),
-          ),
-          Text('Approval state: Accepted locally'),
-          Text('Approved at: ${record.acceptedAt.toLocal()}'),
-          Text('Revision: ${record.revision}'),
-          Text('Planning method: ${result['planningMethod']}'),
-          Text('Trip starts: ${record.draft.trip.startDate ?? 'Unavailable'}'),
-          Text('Trip duration: ${record.draft.trip.durationDays} day(s)'),
-          Text(
-            'Selected destinations: ${record.draft.stops.where((s) => s.isIncluded).length}',
-          ),
-          Text(
-            'Pre-Booked arrangements: ${record.draft.preBookedReservations.length}',
-          ),
-          Text(
-            'Explicit origin: ${record.draft.trip.origin?.label ?? (record.draft.trip.origin == null ? 'Unavailable' : '${record.draft.trip.origin!.latitude}, ${record.draft.trip.origin!.longitude}')}',
-          ),
-          Text(
-            'Travel mode: ${record.draft.trip.travelMode?.name ?? 'Unavailable'}',
-          ),
-          Text(
-            'Daily start: ${record.draft.trip.dailyStartMinute == null ? 'Unavailable' : _clock(record.draft.trip.dailyStartMinute)}',
-          ),
-          Text('Feasibility when accepted: ${result['feasibility']}'),
-          Text(
-            'Total qualified distance: ${_number(objectives['totalDistanceKm'], 'km')}',
-          ),
-          Text(
-            'Total qualified travel: ${_number(objectives['totalTravelMinutes'], 'min')}',
-          ),
-          Text(
-            'Historical mandatory cost: ${_number(candidate['qualifiedMandatoryCostTotal'], result['mandatoryCostCurrency']?.toString() ?? '')}',
-          ),
-          Text(
-            'Maximum budget: ${_number(candidate['effectiveMaximumBudget'], candidate['mandatoryCostCurrency']?.toString() ?? '')}',
-          ),
-          Text('Remaining budget: ${_remainingBudget(candidate)}'),
-          Text(
-            'Route source: ${result['routeProviderIdentifier'] ?? 'Unavailable'}',
-          ),
-          Text('Selection policy: ${result['selectionPolicy']}'),
-          if (widget.qualifiedWorkflow != null)
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'To report a timing change, open a review copy and first prepare current qualified evidence. The accepted local revision remains preserved while you review a proposal.',
-                ),
-                OutlinedButton.icon(
-                  key: const Key('reassess_accepted_itinerary'),
-                  onPressed: _isPreparingReassessment
-                      ? null
-                      : _openReassessment,
-                  icon: _isPreparingReassessment
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.refresh),
-                  label: Text(
-                    _isPreparingReassessment
-                        ? 'Preparing current evidence…'
-                        : 'Reassess or report an arrangement update',
+      body: SafeArea(
+        child: PlanningContentFrame(
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Card(
+                key: const Key('historical_qualification_notice'),
+                child: const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text(
+                    'Restored historical result. Its evidence has not been requalified for current execution.',
                   ),
                 ),
-              ],
-            ),
-          for (final reservation in record.draft.preBookedReservations)
-            ListTile(
-              title: Text(reservation.nameSnapshot),
-              subtitle: Text(
-                'Arrangement ${reservation.id} · ${reservation.type.name} · ${reservation.extensionHistory.length} reported revision(s) · ${reservation.appointmentTime == null ? 'No appointment interval' : '${reservation.appointmentTime!.startsAt.toLocal()} to ${reservation.appointmentTime!.intervalEnd?.toLocal() ?? 'end unavailable'}'}${reservation.accommodationStay == null ? '' : ' · occupancy ${reservation.accommodationStay!.checkInDate}–${reservation.accommodationStay!.checkOutDate}'}',
               ),
-            ),
-          for (final stop in record.draft.stops.where(
-            (stop) => stop.isIncluded,
-          ))
-            Text(
-              'Selected ${stop.destination.name} · ${stop.destinationId} · Day ${stop.assignedDay ?? 'unassigned'}',
-            ),
-          for (final stop in record.draft.stops.where(
-            (stop) => stop.isIncluded,
-          ))
-            ListTile(
-              key: Key('completion_action_${stop.destinationId}'),
-              title: Text('Visit progress: ${stop.destination.name}'),
-              subtitle: Text(
-                record.draft.completedStops.any(
-                      (item) => item.destinationId == stop.destinationId,
-                    )
-                    ? 'Completed (tourist reported)'
-                    : 'Not reported complete · Day ${_assignedDay(stop) ?? 'unassigned'}',
+              Text('Approval state: Accepted locally'),
+              Text('Approved at: ${record.acceptedAt.toLocal()}'),
+              Text('Revision: ${record.revision}'),
+              Text('Planning method: ${result['planningMethod']}'),
+              Text(
+                'Trip starts: ${record.draft.trip.startDate ?? 'Unavailable'}',
               ),
-              trailing:
-                  record.draft.completedStops.any(
-                    (item) => item.destinationId == stop.destinationId,
-                  )
-                  ? const Icon(Icons.check_circle, key: Key('completion_saved'))
-                  : IconButton(
-                      key: Key('mark_completed_${stop.destinationId}'),
-                      tooltip: 'Report visit completed',
-                      icon: const Icon(Icons.check_circle_outline),
-                      onPressed: _assignedDay(stop) == null
-                          ? null
-                          : () => _confirmCompletion(stop.destinationId),
-                    ),
-            ),
-          for (final day in days)
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
+              Text('Trip duration: ${record.draft.trip.durationDays} day(s)'),
+              Text(
+                'Selected destinations: ${record.draft.stops.where((s) => s.isIncluded).length}',
+              ),
+              Text(
+                'Pre-Booked arrangements: ${record.draft.preBookedReservations.length}',
+              ),
+              Text(
+                'Explicit origin: ${record.draft.trip.origin?.label ?? (record.draft.trip.origin == null ? 'Unavailable' : '${record.draft.trip.origin!.latitude}, ${record.draft.trip.origin!.longitude}')}',
+              ),
+              Text(
+                'Travel mode: ${record.draft.trip.travelMode?.name ?? 'Unavailable'}',
+              ),
+              Text(
+                'Daily start: ${record.draft.trip.dailyStartMinute == null ? 'Unavailable' : _clock(record.draft.trip.dailyStartMinute)}',
+              ),
+              Text('Feasibility when accepted: ${result['feasibility']}'),
+              Text(
+                'Total qualified distance: ${_number(objectives['totalDistanceKm'], 'km')}',
+              ),
+              Text(
+                'Total qualified travel: ${_number(objectives['totalTravelMinutes'], 'min')}',
+              ),
+              Text(
+                'Historical mandatory cost: ${_number(candidate['qualifiedMandatoryCostTotal'], result['mandatoryCostCurrency']?.toString() ?? '')}',
+              ),
+              Text(
+                'Maximum budget: ${_number(candidate['effectiveMaximumBudget'], candidate['mandatoryCostCurrency']?.toString() ?? '')}',
+              ),
+              Text('Remaining budget: ${_remainingBudget(candidate)}'),
+              Text(
+                'Route source: ${result['routeProviderIdentifier'] ?? 'Unavailable'}',
+              ),
+              Text('Selection policy: ${result['selectionPolicy']}'),
+              if (widget.qualifiedWorkflow != null)
+                Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'Day ${day['dayNumber']} · ${day['itineraryDate'] ?? 'Date unavailable'}',
+                    const Text(
+                      'To report a timing change, open a review copy and first prepare current qualified evidence. The accepted local revision remains preserved while you review a proposal.',
                     ),
-                    Text(
-                      'Workload: ${_number(day['scheduledWorkloadMinutes'], 'min')}',
+                    OutlinedButton.icon(
+                      key: const Key('reassess_accepted_itinerary'),
+                      onPressed: _isPreparingReassessment
+                          ? null
+                          : _openReassessment,
+                      icon: _isPreparingReassessment
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.refresh),
+                      label: Text(
+                        _isPreparingReassessment
+                            ? 'Preparing current evidence…'
+                            : 'Reassess or report an arrangement update',
+                      ),
                     ),
-                    Text(
-                      'Capacity: ${_number(day['availableCapacityMinutes'], 'min')}',
-                    ),
-                    Text(
-                      'Remaining: ${_number(day['remainingCapacityMinutes'], 'min')}',
-                    ),
-                    for (final stop in _list(day['stops']))
-                      Text(
-                        'Stop ${_destinationLabel(record, stop['destinationId']?.toString())} (${stop['destinationId']}): arrive ${_clock(stop['arrivalMinute'])}, scheduled start ${_clock(stop['visitStartMinute'])}, complete/depart ${_clock(stop['visitEndMinute'])} · stay ${_number(stop['visitMinutes'], 'min')}',
-                      ),
-                    for (final leg in _list(day['routeLegs']))
-                      Text(
-                        'Route ${leg['from']} → ${leg['to']}: ${_number(leg['distanceKm'], 'km')}, ${_number(leg['durationMinutes'], 'min')} · ${leg['status']} · ${leg['providerIdentifier'] ?? leg['reason']}',
-                      ),
-                    for (final event in _list(day['protectedCommitments']))
-                      Text(
-                        'Protected ${event['arrangementId']}: ${event['endpointIdentity']} · ${_clock(event['fixedStartMinute'])}–${_clock(event['fixedEndMinute'])} · wait ${_number(event['requiredWaitingMinutes'], 'min')}',
-                      ),
-                    for (final event in _list(day['accommodationEvents']))
-                      Text(
-                        'Accommodation ${event['reservationId']} ${event['kind']}: ${event['semantics']} · arrive ${_clock(event['arrivalMinute'])} · service ${_clock(event['serviceStartMinute'])}–${_clock(event['completionMinute'])}',
-                      ),
-                    for (final event in _list(day['overnightMovements']))
-                      Text(
-                        'Overnight movement ${event['fromEndpointIdentity']} → ${event['toEndpointIdentity']}: ${_number(event['distanceKm'], 'km')}, ${_number(event['durationMinutes'], 'min')}',
-                      ),
-                    for (final diagnostic in _list(day['diagnostics']))
-                      Text(
-                        '${diagnostic['identity']}: ${diagnostic['explanation']}',
-                      ),
                   ],
                 ),
-              ),
-            ),
-          for (final diagnostic in _list(candidate['constraints']))
-            ListTile(
-              title: Text(
-                '${diagnostic['identity']} · ${diagnostic['status']}',
-              ),
-              subtitle: Text('${diagnostic['explanation']}'),
-            ),
-        ],
+              for (final reservation in record.draft.preBookedReservations)
+                ListTile(
+                  title: Text(reservation.nameSnapshot),
+                  subtitle: Text(
+                    'Arrangement ${reservation.id} · ${reservation.type.name} · ${reservation.extensionHistory.length} reported revision(s) · ${reservation.appointmentTime == null ? 'No appointment interval' : '${reservation.appointmentTime!.startsAt.toLocal()} to ${reservation.appointmentTime!.intervalEnd?.toLocal() ?? 'end unavailable'}'}${reservation.accommodationStay == null ? '' : ' · occupancy ${reservation.accommodationStay!.checkInDate}–${reservation.accommodationStay!.checkOutDate}'}',
+                  ),
+                ),
+              for (final stop in record.draft.stops.where(
+                (stop) => stop.isIncluded,
+              ))
+                Text(
+                  'Selected ${stop.destination.name} · ${stop.destinationId} · Day ${stop.assignedDay ?? 'unassigned'}',
+                ),
+              for (final stop in record.draft.stops.where(
+                (stop) => stop.isIncluded,
+              ))
+                ListTile(
+                  key: Key('completion_action_${stop.destinationId}'),
+                  title: Text('Visit progress: ${stop.destination.name}'),
+                  subtitle: Text(
+                    record.draft.completedStops.any(
+                          (item) => item.destinationId == stop.destinationId,
+                        )
+                        ? 'Completed (tourist reported)'
+                        : 'Not reported complete · Day ${_assignedDay(stop) ?? 'unassigned'}',
+                  ),
+                  trailing:
+                      record.draft.completedStops.any(
+                        (item) => item.destinationId == stop.destinationId,
+                      )
+                      ? const Icon(
+                          Icons.check_circle,
+                          key: Key('completion_saved'),
+                        )
+                      : IconButton(
+                          key: Key('mark_completed_${stop.destinationId}'),
+                          tooltip: 'Report visit completed',
+                          icon: const Icon(Icons.check_circle_outline),
+                          onPressed: _assignedDay(stop) == null
+                              ? null
+                              : () => _confirmCompletion(stop.destinationId),
+                        ),
+                ),
+              for (final day in days)
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Day ${day['dayNumber']} · ${day['itineraryDate'] ?? 'Date unavailable'}',
+                        ),
+                        Text(
+                          'Workload: ${_number(day['scheduledWorkloadMinutes'], 'min')}',
+                        ),
+                        Text(
+                          'Capacity: ${_number(day['availableCapacityMinutes'], 'min')}',
+                        ),
+                        Text(
+                          'Remaining: ${_number(day['remainingCapacityMinutes'], 'min')}',
+                        ),
+                        for (final stop in _list(day['stops']))
+                          Text(
+                            'Stop ${_destinationLabel(record, stop['destinationId']?.toString())} (${stop['destinationId']}): arrive ${_clock(stop['arrivalMinute'])}, scheduled start ${_clock(stop['visitStartMinute'])}, complete/depart ${_clock(stop['visitEndMinute'])} · stay ${_number(stop['visitMinutes'], 'min')}',
+                          ),
+                        for (final leg in _list(day['routeLegs']))
+                          Text(
+                            'Route ${leg['from']} → ${leg['to']}: ${_number(leg['distanceKm'], 'km')}, ${_number(leg['durationMinutes'], 'min')} · ${leg['status']} · ${leg['providerIdentifier'] ?? leg['reason']}',
+                          ),
+                        for (final event in _list(day['protectedCommitments']))
+                          Text(
+                            'Protected ${event['arrangementId']}: ${event['endpointIdentity']} · ${_clock(event['fixedStartMinute'])}–${_clock(event['fixedEndMinute'])} · wait ${_number(event['requiredWaitingMinutes'], 'min')}',
+                          ),
+                        for (final event in _list(day['accommodationEvents']))
+                          Text(
+                            'Accommodation ${event['reservationId']} ${event['kind']}: ${event['semantics']} · arrive ${_clock(event['arrivalMinute'])} · service ${_clock(event['serviceStartMinute'])}–${_clock(event['completionMinute'])}',
+                          ),
+                        for (final event in _list(day['overnightMovements']))
+                          Text(
+                            'Overnight movement ${event['fromEndpointIdentity']} → ${event['toEndpointIdentity']}: ${_number(event['distanceKm'], 'km')}, ${_number(event['durationMinutes'], 'min')}',
+                          ),
+                        for (final diagnostic in _list(day['diagnostics']))
+                          Text(
+                            '${diagnostic['identity']}: ${diagnostic['explanation']}',
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              for (final diagnostic in _list(candidate['constraints']))
+                ListTile(
+                  title: Text(
+                    '${diagnostic['identity']} · ${diagnostic['status']}',
+                  ),
+                  subtitle: Text('${diagnostic['explanation']}'),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }

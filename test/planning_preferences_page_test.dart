@@ -20,6 +20,30 @@ void main() {
 
   tearDown(() async => client.dispose());
 
+  testWidgets('preference confirmation stays clear at target viewport widths', (
+    tester,
+  ) async {
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    tester.view.devicePixelRatio = 1;
+    final service = _FakeProfileService(client, initial: _snapshot());
+
+    for (final width in [360.0, 390.0, 768.0, 1280.0, 1440.0]) {
+      tester.view.physicalSize = Size(width, 900);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PlanningPreferencesPage(key: ValueKey(width), service: service),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Preferences are unconfirmed'), findsOneWidget);
+      await _scrollTo(tester, find.byKey(const Key('confirm_no_preferences')));
+      expect(find.byKey(const Key('confirm_no_preferences')), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: 'width=$width');
+    }
+  });
+
   testWidgets('loads existing values as unconfirmed and shows blocked fields', (
     tester,
   ) async {

@@ -4,7 +4,7 @@ class Establishment {
   final String name;
   final String? address;
   final String category;
-  final bool isVerified;
+  final bool? isVerified;
 
   const Establishment({
     required this.id,
@@ -22,7 +22,7 @@ class Establishment {
       name: json['name'] as String,
       address: json['address'] as String?,
       category: json['category'] as String? ?? 'Resort',
-      isVerified: json['is_verified'] as bool? ?? false,
+      isVerified: json['is_verified'] as bool?,
     );
   }
 }

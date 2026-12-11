@@ -75,7 +75,9 @@ class _AdministratorDashboardState extends State<AdministratorDashboard> {
     return RoleDashboardShell(
       role: AppRole.administrator,
       subtitle: 'Tourism Office Control Panel',
+      useAdminPortalStyle: true,
       navItems: const [
+        RoleNavItem(icon: Icons.analytics_rounded, label: 'Overview'),
         RoleNavItem(icon: Icons.place_rounded, label: 'Destinations'),
         RoleNavItem(icon: Icons.verified_rounded, label: 'Verify Locations'),
         RoleNavItem(icon: Icons.alt_route, label: 'Tourism Circuits'),
@@ -83,9 +85,9 @@ class _AdministratorDashboardState extends State<AdministratorDashboard> {
           icon: Icons.store_mall_directory_outlined,
           label: 'Owner Applications',
         ),
-        RoleNavItem(icon: Icons.analytics_rounded, label: 'Reports'),
       ],
       pages: [
+        const _ReportsTab(),
         _DestinationsTab(
           onDirectoryLoaded: (items) {
             if (!mounted) return;
@@ -113,10 +115,30 @@ class _AdministratorDashboardState extends State<AdministratorDashboard> {
           ),
         ),
         const EstablishmentOwnerApplicationsPage(),
-        const _ReportsTab(),
       ],
     );
   }
+}
+
+class _UnavailableManagementCard extends StatelessWidget {
+  const _UnavailableManagementCard({
+    super.key,
+    required this.title,
+    required this.message,
+  });
+
+  final String title;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: ListTile(
+      leading: const Icon(Icons.info_outline_rounded),
+      title: Text(title),
+      subtitle: Text(message),
+      trailing: const Text('Unavailable'),
+    ),
+  );
 }
 
 // ── Destinations ──────────────────────────────────────────────────────
@@ -134,6 +156,8 @@ class _DestinationsTabState extends State<_DestinationsTab> {
   List<DestinationRecord> _destinations = [];
   bool _loading = true;
   String? _error;
+  String _search = '';
+  bool? _activeFilter;
 
   @override
   void initState() {
@@ -233,6 +257,17 @@ class _DestinationsTabState extends State<_DestinationsTab> {
     }
 
     final activeCount = _destinations.where((d) => d.isActive).length;
+    final query = _search.trim().toLowerCase();
+    final visibleDestinations = _destinations.where((destination) {
+      final matchesQuery =
+          query.isEmpty ||
+          destination.name.toLowerCase().contains(query) ||
+          destination.location.toLowerCase().contains(query) ||
+          destination.category.toLowerCase().contains(query);
+      final matchesStatus =
+          _activeFilter == null || destination.isActive == _activeFilter;
+      return matchesQuery && matchesStatus;
+    });
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -279,7 +314,52 @@ class _DestinationsTabState extends State<_DestinationsTab> {
                 const SizedBox(height: 24),
                 const DashboardSectionHeader(title: 'All Destinations'),
                 const SizedBox(height: 12),
-                ..._destinations.map(
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const Key('administrator_destination_search'),
+                        onChanged: (value) => setState(() => _search = value),
+                        decoration: const InputDecoration(
+                          prefixIcon: Icon(Icons.search),
+                          labelText: 'Search destinations',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    DropdownButton<bool?>(
+                      key: const Key('administrator_destination_status_filter'),
+                      value: _activeFilter,
+                      items: const [
+                        DropdownMenuItem<bool?>(
+                          value: null,
+                          child: Text('All statuses'),
+                        ),
+                        DropdownMenuItem<bool?>(
+                          value: true,
+                          child: Text('Active'),
+                        ),
+                        DropdownMenuItem<bool?>(
+                          value: false,
+                          child: Text('Inactive'),
+                        ),
+                      ],
+                      onChanged: (value) =>
+                          setState(() => _activeFilter = value),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                if (visibleDestinations.isEmpty)
+                  const Card(
+                    key: Key('administrator_destinations_empty'),
+                    child: Padding(
+                      padding: EdgeInsets.all(20),
+                      child: Text('No destinations match these filters.'),
+                    ),
+                  ),
+                ...visibleDestinations.map(
                   (dest) => Container(
                     margin: const EdgeInsets.only(bottom: 10),
                     padding: const EdgeInsets.symmetric(
@@ -355,6 +435,7 @@ class _VerifyLocationsTab extends StatefulWidget {
 class _VerifyLocationsTabState extends State<_VerifyLocationsTab> {
   List<LocationVerification> _pending = [];
   bool _loading = true;
+  String? _error;
 
   @override
   void initState() {
@@ -363,10 +444,15 @@ class _VerifyLocationsTabState extends State<_VerifyLocationsTab> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final data = await AdministratorService.getPendingVerifications();
       if (mounted) setState(() => _pending = data);
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -399,8 +485,21 @@ class _VerifyLocationsTabState extends State<_VerifyLocationsTab> {
                   ),
                 ),
                 const SizedBox(height: 20),
-                if (_pending.isEmpty)
+                if (_error != null)
+                  Card(
+                    key: const Key('administrator_location_error'),
+                    child: ListTile(
+                      title: const Text('Location submissions unavailable'),
+                      subtitle: Text(_error!),
+                      trailing: IconButton(
+                        onPressed: _load,
+                        icon: const Icon(Icons.refresh),
+                      ),
+                    ),
+                  )
+                else if (_pending.isEmpty)
                   Container(
+                    key: const Key('administrator_location_empty'),
                     width: double.infinity,
                     padding: const EdgeInsets.all(40),
                     decoration: BoxDecoration(
@@ -408,7 +507,7 @@ class _VerifyLocationsTabState extends State<_VerifyLocationsTab> {
                       borderRadius: BorderRadius.circular(16),
                     ),
                     child: const Text(
-                      'All locations verified ✓',
+                      'No pending location submissions',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: _P.inkSoft, fontSize: 16),
                     ),
@@ -441,14 +540,14 @@ class _VerifyLocationsTabState extends State<_VerifyLocationsTab> {
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            '${loc.address} · ${loc.category}',
+                            'Submitted address: ${loc.address} · ${loc.category}',
                             style: const TextStyle(
                               color: _P.inkSoft,
                               fontSize: 12,
                             ),
                           ),
                           Text(
-                            '${loc.lat}, ${loc.lng}',
+                            'Submitted coordinates (unverified): ${loc.lat}, ${loc.lng}',
                             style: const TextStyle(
                               color: _P.inkSoft,
                               fontSize: 12,
@@ -467,11 +566,19 @@ class _VerifyLocationsTabState extends State<_VerifyLocationsTab> {
                                     if (reason == null || reason.isEmpty) {
                                       return;
                                     }
-                                    await AdministratorService.rejectVerification(
-                                      loc,
-                                      reason: reason,
-                                    );
-                                    _load();
+                                    try {
+                                      await AdministratorService.rejectVerification(
+                                        loc,
+                                        reason: reason,
+                                      );
+                                      await _load();
+                                    } catch (error) {
+                                      if (mounted) {
+                                        setState(
+                                          () => _error = error.toString(),
+                                        );
+                                      }
+                                    }
                                   },
                                   icon: const Icon(
                                     Icons.close_rounded,
@@ -494,11 +601,19 @@ class _VerifyLocationsTabState extends State<_VerifyLocationsTab> {
                                     if (reason == null || reason.isEmpty) {
                                       return;
                                     }
-                                    await AdministratorService.approveVerification(
-                                      loc,
-                                      reason: reason,
-                                    );
-                                    _load();
+                                    try {
+                                      await AdministratorService.approveVerification(
+                                        loc,
+                                        reason: reason,
+                                      );
+                                      await _load();
+                                    } catch (error) {
+                                      if (mounted) {
+                                        setState(
+                                          () => _error = error.toString(),
+                                        );
+                                      }
+                                    }
                                   },
                                   icon: const Icon(
                                     Icons.check_rounded,
@@ -536,7 +651,10 @@ class _ReportsTab extends StatefulWidget {
 }
 
 class _ReportsTabState extends State<_ReportsTab> {
-  Map<String, int> _stats = {};
+  int? _destinationCount;
+  int? _pendingLocationCount;
+  List<Map<String, dynamic>>? _events;
+  String? _error;
   bool _loading = true;
 
   @override
@@ -546,12 +664,40 @@ class _ReportsTabState extends State<_ReportsTab> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    final result = await Future.wait<Object?>([
+      _loadCount(AdministratorService.getDestinations()),
+      _loadCount(AdministratorService.getPendingVerifications()),
+      _loadEvents(),
+    ]);
+    if (mounted) {
+      setState(() {
+        _destinationCount = result[0] as int?;
+        _pendingLocationCount = result[1] as int?;
+        _events = result[2] as List<Map<String, dynamic>>?;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<int?> _loadCount(Future<Object?> request) async {
     try {
-      final stats = await AdministratorService.getReportStats();
-      if (mounted) setState(() => _stats = stats);
-    } finally {
-      if (mounted) setState(() => _loading = false);
+      final result = await request;
+      return result is List ? result.length : null;
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<List<Map<String, dynamic>>?> _loadEvents() async {
+    try {
+      return await AdministratorService.getEvents();
+    } on Object catch (error) {
+      _error = error.toString();
+      return null;
     }
   }
 
@@ -574,7 +720,7 @@ class _ReportsTabState extends State<_ReportsTab> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Tourism Reports',
+                  'Tourism Office Overview and Reports',
                   style: TextStyle(
                     color: _P.deepNavy,
                     fontSize: 24,
@@ -593,31 +739,84 @@ class _ReportsTabState extends State<_ReportsTab> {
                   childAspectRatio: 1.6,
                   children: [
                     DashboardStatCard(
-                      title: 'Total Bookings',
-                      value: '${_stats['totalVisits'] ?? 0}',
-                      icon: Icons.people_rounded,
+                      title: 'Destinations',
+                      value: _destinationCount?.toString() ?? 'Unavailable',
+                      icon: Icons.place_rounded,
                       accent: _P.blue,
                     ),
                     DashboardStatCard(
-                      title: 'Verified Establishments',
-                      value: '${_stats['verifiedEstablishments'] ?? 0}',
-                      icon: Icons.store_rounded,
-                      accent: const Color(0xFF43A047),
-                    ),
-                    DashboardStatCard(
-                      title: 'Pending Verifications',
-                      value: '${_stats['pendingVerifications'] ?? 0}',
+                      title: 'Pending location submissions',
+                      value: _pendingLocationCount?.toString() ?? 'Unavailable',
                       icon: Icons.pending_actions_rounded,
                       accent: const Color(0xFFFFA726),
                     ),
                     DashboardStatCard(
-                      title: 'Inactive Destinations',
-                      value: '${_stats['inactiveDestinations'] ?? 0}',
-                      icon: Icons.block_rounded,
-                      accent: Colors.redAccent,
+                      title: 'Events and announcements',
+                      value: _events?.length.toString() ?? 'Unavailable',
+                      icon: Icons.event_available_rounded,
+                      accent: const Color(0xFF43A047),
                     ),
                   ],
                 ),
+                const SizedBox(height: 28),
+                const DashboardSectionHeader(
+                  title: 'Other management capabilities',
+                ),
+                const SizedBox(height: 12),
+                const _UnavailableManagementCard(
+                  key: Key('admin_category_activity_unavailable'),
+                  title: 'Categories and activities',
+                  message:
+                      'No verified administrator management contract is available. Category identifiers and activity evidence remain unchanged.',
+                ),
+                const _UnavailableManagementCard(
+                  key: Key('admin_establishment_oversight_unavailable'),
+                  title: 'Establishment accreditation and publication',
+                  message:
+                      'Administrative oversight is unavailable until an authorized service exposes these status dimensions separately.',
+                ),
+                const _UnavailableManagementCard(
+                  key: Key('admin_review_moderation_unavailable'),
+                  title: 'Review moderation',
+                  message:
+                      'Moderation remains unavailable because the application-to-authorized moderation operation is incomplete (SEC-D08).',
+                ),
+                const SizedBox(height: 28),
+                const DashboardSectionHeader(title: 'Events and announcements'),
+                const SizedBox(height: 12),
+                if (_events == null)
+                  Card(
+                    key: const Key('administrator_events_unavailable'),
+                    child: ListTile(
+                      title: const Text('Events are unavailable'),
+                      subtitle: Text(_error ?? 'The service returned no data.'),
+                      trailing: IconButton(
+                        onPressed: _load,
+                        icon: const Icon(Icons.refresh),
+                      ),
+                    ),
+                  )
+                else if (_events!.isEmpty)
+                  const Card(
+                    key: Key('administrator_events_empty'),
+                    child: ListTile(title: Text('No event records available.')),
+                  )
+                else
+                  for (final event in _events!)
+                    Card(
+                      key: Key('administrator_event_${event['id']}'),
+                      child: ListTile(
+                        leading: const Icon(Icons.event_outlined),
+                        title: Text(
+                          event['title']?.toString() ?? 'Untitled event',
+                        ),
+                        subtitle: Text(
+                          '${event['category'] ?? 'Unclassified'} · ${event['event_date'] ?? 'Date unavailable'}\n'
+                          '${event['description'] ?? ''}',
+                        ),
+                        isThreeLine: true,
+                      ),
+                    ),
               ],
             ),
           ),

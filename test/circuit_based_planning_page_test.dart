@@ -163,6 +163,42 @@ void main() {
     );
   });
 
+  testWidgets('circuit selection remains responsive at target widths', (
+    tester,
+  ) async {
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    tester.view.devicePixelRatio = 1;
+
+    for (final width in [360.0, 390.0, 768.0, 1280.0, 1440.0]) {
+      tester.view.physicalSize = Size(width, 900);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CircuitBasedPlanningPage(
+            key: ValueKey(width),
+            trip: _trip(),
+            destinations: destinations,
+            repository: repository,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('circuit_trip_configuration')),
+        findsOneWidget,
+        reason: 'width=$width',
+      );
+      expect(
+        find.byKey(const Key('select_circuit_$_north')),
+        findsOneWidget,
+        reason: 'width=$width',
+      );
+      expect(tester.takeException(), isNull, reason: 'width=$width');
+    }
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('planning method selector opens circuit workflow without CARS', (
     tester,
   ) async {

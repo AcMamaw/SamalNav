@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/password_recovery_service.dart';
+import '../../theme/admin_portal_theme.dart';
 
 class PasswordRecoveryPage extends StatefulWidget {
   final String initialEmail;
@@ -87,58 +88,69 @@ class _PasswordRecoveryPageState extends State<PasswordRecoveryPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Password recovery')),
-    body: Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                'Request a recovery code, then enter it with your new password.',
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: _email,
-                keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(labelText: 'Email address'),
-              ),
-              if (!_requested) ...[
-                const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: _working ? null : _request,
-                  child: Text(_working ? 'Requesting…' : 'Send recovery code'),
-                ),
-              ] else ...[
-                const SizedBox(height: 16),
-                TextField(
-                  controller: _code,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(6),
-                  ],
-                  decoration: const InputDecoration(
-                    labelText: 'Six-digit recovery code',
+  Widget build(BuildContext context) => Theme(
+    data: AdminPortalTheme.lightTheme,
+    child: Scaffold(
+      appBar: AppBar(title: const Text('Password recovery')),
+      body: SingleChildScrollView(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Request a recovery code, then enter it with your new password.',
                   ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _password,
-                  obscureText: true,
-                  decoration: const InputDecoration(labelText: 'New password'),
-                ),
-                const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: _working ? null : _complete,
-                  child: Text(_working ? 'Updating…' : 'Update password'),
-                ),
-              ],
-            ],
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: _email,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(
+                      labelText: 'Email address',
+                    ),
+                  ),
+                  if (!_requested) ...[
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: _working ? null : _request,
+                      child: Text(
+                        _working ? 'Requesting…' : 'Send recovery code',
+                      ),
+                    ),
+                  ] else ...[
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: _code,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(6),
+                      ],
+                      decoration: const InputDecoration(
+                        labelText: 'Six-digit recovery code',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _password,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText: 'New password',
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: _working ? null : _complete,
+                      child: Text(_working ? 'Updating…' : 'Update password'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
         ),
       ),

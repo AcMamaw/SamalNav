@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/public_establishment_record.dart';
 import '../../services/establishment_directory_repository.dart';
+import '../../theme/tourist_planning_theme.dart';
 
 /// Tourist-facing public listing browser. It consumes only records qualified
 /// by the injected repository and never uses owner or reservation data.
@@ -60,6 +61,13 @@ class _EstablishmentDirectoryPageState
 
   @override
   Widget build(BuildContext context) {
+    return Theme(
+      data: TouristPlanningTheme.light,
+      child: Builder(builder: _buildPage),
+    );
+  }
+
+  Widget _buildPage(BuildContext context) {
     final categories =
         (_snapshot?.establishments ?? const <PublicEstablishmentRecord>[])
             .map((item) => item.category)
@@ -194,48 +202,54 @@ class _EstablishmentDetailPage extends StatelessWidget {
   const _EstablishmentDetailPage({required this.record});
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(record.name)),
-    body: Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 760),
-        child: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            Text(record.name, style: Theme.of(context).textTheme.headlineSmall),
-            if (record.category != null)
-              ListTile(
-                leading: const Icon(Icons.category_outlined),
-                title: const Text('Category'),
-                subtitle: Text(record.category!),
+  Widget build(BuildContext context) => Theme(
+    data: TouristPlanningTheme.light,
+    child: Scaffold(
+      appBar: AppBar(title: Text(record.name)),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              Text(
+                record.name,
+                style: Theme.of(context).textTheme.headlineSmall,
               ),
-            ListTile(
-              leading: const Icon(Icons.location_on_outlined),
-              title: const Text('Public location'),
-              subtitle: Text(record.publicLocation),
-            ),
-            if (record.description != null)
+              if (record.category != null)
+                ListTile(
+                  leading: const Icon(Icons.category_outlined),
+                  title: const Text('Category'),
+                  subtitle: Text(record.category!),
+                ),
               ListTile(
-                leading: const Icon(Icons.info_outline),
-                title: const Text('About'),
-                subtitle: Text(record.description!),
+                leading: const Icon(Icons.location_on_outlined),
+                title: const Text('Public location'),
+                subtitle: Text(record.publicLocation),
               ),
-            if (record.publicPhone != null)
-              ListTile(
-                leading: const Icon(Icons.phone_outlined),
-                title: const Text('Public contact'),
-                subtitle: Text(record.publicPhone!),
+              if (record.description != null)
+                ListTile(
+                  leading: const Icon(Icons.info_outline),
+                  title: const Text('About'),
+                  subtitle: Text(record.description!),
+                ),
+              if (record.publicPhone != null)
+                ListTile(
+                  leading: const Icon(Icons.phone_outlined),
+                  title: const Text('Public contact'),
+                  subtitle: Text(record.publicPhone!),
+                ),
+              if (record.latitude != null && record.longitude != null)
+                ListTile(
+                  leading: const Icon(Icons.map_outlined),
+                  title: const Text('Coordinates'),
+                  subtitle: Text('${record.latitude}, ${record.longitude}'),
+                ),
+              const Text(
+                'Contact the establishment outside SAMAL NAV to ask about current availability. No external arrangement is confirmed by viewing this page.',
               ),
-            if (record.latitude != null && record.longitude != null)
-              ListTile(
-                leading: const Icon(Icons.map_outlined),
-                title: const Text('Coordinates'),
-                subtitle: Text('${record.latitude}, ${record.longitude}'),
-              ),
-            const Text(
-              'Contact the establishment outside SAMAL NAV to ask about current availability. No external arrangement is confirmed by viewing this page.',
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     ),

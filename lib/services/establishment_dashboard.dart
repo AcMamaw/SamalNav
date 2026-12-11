@@ -1,329 +1,554 @@
 import 'package:flutter/material.dart';
-import '../models/establishment.dart';
-import '../models/establishment_overview_stats.dart';
+
 import '../models/app_role.dart';
-import '../models/reservation_record.dart';
-import '../models/payment_record.dart';
-import '../models/review_record.dart';
-import 'establishment_service.dart';
-import 'role_service.dart';
+import '../models/establishment.dart';
+import '../services/establishment_service.dart';
+import '../services/role_service.dart';
 import '../theme/palette.dart';
-import '../utils/time_utils.dart';
-import '../widgets/role_dashboard_shell.dart';
 
-typedef _P = AppPalette;
+typedef OwnerEstablishmentsLoader = Future<List<Establishment>> Function();
+typedef OwnerDashboardAuthorizer = Future<bool> Function(BuildContext context);
+typedef OwnerAccountIdReader = String? Function();
 
+/// The routed Private Establishment Owner dashboard.
+///
+/// It intentionally renders only the fields in [Establishment]. Management
+/// actions that lack an owner-scoped service contract are shown as unavailable.
 class EstablishmentDashboard extends StatefulWidget {
-  const EstablishmentDashboard({super.key});
+  const EstablishmentDashboard({
+    super.key,
+    this.loadEstablishments,
+    this.authorizeOwner,
+    this.currentOwnerId,
+    this.signOut,
+  });
+
+  final OwnerEstablishmentsLoader? loadEstablishments;
+  final OwnerDashboardAuthorizer? authorizeOwner;
+  final OwnerAccountIdReader? currentOwnerId;
+  final Future<void> Function(BuildContext context)? signOut;
 
   @override
   State<EstablishmentDashboard> createState() => _EstablishmentDashboardState();
 }
 
 class _EstablishmentDashboardState extends State<EstablishmentDashboard> {
-  Establishment? _establishment;
+  List<Establishment> _establishments = const [];
+  String? _selectedId;
   bool _loading = true;
+  bool _authorized = false;
   String? _error;
+  int _loadGeneration = 0;
+
+  OwnerEstablishmentsLoader get _loader =>
+      widget.loadEstablishments ?? EstablishmentService.getMyEstablishments;
+  String? get _ownerId =>
+      widget.currentOwnerId?.call() ?? EstablishmentService.currentOwnerId;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await RoleService.guardRoute(
-        context,
-        allowedRoles: const [AppRole.establishmentOwner],
-      );
-      await _loadEstablishment();
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
-  Future<void> _loadEstablishment() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final est = await EstablishmentService.getMyEstablishment();
-      if (mounted) setState(() => _establishment = est);
-    } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
-    } finally {
-      if (mounted) setState(() => _loading = false);
+  Future<void> _load() async {
+    final generation = ++_loadGeneration;
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
     }
+    bool authorized;
+    try {
+      final authorize = widget.authorizeOwner ?? _authorizeOwner;
+      authorized = await authorize(context);
+    } catch (_) {
+      authorized = false;
+    }
+    if (!mounted || generation != _loadGeneration) return;
+    if (!authorized) {
+      setState(() {
+        _authorized = false;
+        _establishments = const [];
+        _selectedId = null;
+      });
+      setState(() => _loading = false);
+      return;
+    }
+
+    String? ownerIdBeforeLoad;
+    try {
+      ownerIdBeforeLoad = _ownerId;
+    } catch (_) {
+      ownerIdBeforeLoad = null;
+    }
+    if (ownerIdBeforeLoad == null || ownerIdBeforeLoad.trim().isEmpty) {
+      setState(() {
+        _authorized = false;
+        _establishments = const [];
+        _selectedId = null;
+        _loading = false;
+      });
+      return;
+    }
+    try {
+      final records = await _loader();
+      if (!mounted || generation != _loadGeneration) return;
+      if (ownerIdBeforeLoad != _ownerId) {
+        setState(() {
+          _authorized = false;
+          _establishments = const [];
+          _selectedId = null;
+        });
+        return;
+      }
+      final unique = <String, Establishment>{};
+      for (final record in records) {
+        final id = record.id.trim();
+        final belongsToOwner = record.ownerId == ownerIdBeforeLoad;
+        if (id.isNotEmpty && belongsToOwner) {
+          unique.putIfAbsent(id, () => record);
+        }
+      }
+      final available = unique.values.toList(growable: false);
+      final previousId = _selectedId;
+      final retained = available.any((record) => record.id == previousId);
+      setState(() {
+        _authorized = true;
+        _establishments = available;
+        _selectedId = retained
+            ? previousId
+            : (available.isEmpty ? null : available.first.id);
+      });
+    } catch (_) {
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _authorized = true;
+        _establishments = const [];
+        _selectedId = null;
+        _error = 'Establishments could not be loaded. Try again.';
+      });
+    } finally {
+      if (mounted && generation == _loadGeneration) {
+        setState(() => _loading = false);
+      }
+    }
+  }
+
+  Future<bool> _authorizeOwner(BuildContext context) async {
+    final role = await RoleService.fetchCurrentUserRole();
+    if (role == AppRole.establishmentOwner) return true;
+    if (!context.mounted) return false;
+    await RoleService.guardRoute(
+      context,
+      allowedRoles: const [AppRole.establishmentOwner],
+    );
+    return false;
+  }
+
+  Future<void> _signOut() async {
+    final signOut = widget.signOut ?? RoleService.signOutAndGoLanding;
+    await signOut(context);
+  }
+
+  void _selectEstablishment(String? id) {
+    if (id == null || !_establishments.any((item) => item.id == id)) return;
+    setState(() => _selectedId = id);
   }
 
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator(color: _P.blue)),
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (!_authorized) return const Scaffold(body: SizedBox.shrink());
+    if (_error != null || _establishments.isEmpty) {
+      return _OwnerEmptyState(
+        error: _error,
+        onRetry: _load,
+        onSignOut: _signOut,
       );
     }
 
-    if (_establishment == null) {
-      return Scaffold(
-        backgroundColor: const Color(0xFFF4F7FC),
-        appBar: AppBar(
-          backgroundColor: _P.deepNavy,
-          foregroundColor: Colors.white,
-          title: const Text('Establishment Portal'),
-          actions: [
-            IconButton(
-              onPressed: () => RoleService.signOutAndGoLanding(context),
-              icon: const Icon(Icons.logout_rounded),
+    final selected = _establishments.where((e) => e.id == _selectedId);
+    if (selected.isEmpty) {
+      // A stale selection is cleared before any establishment-scoped content
+      // is built. A retry reloads the server-authorized set.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _selectedId = _establishments.first.id);
+      });
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    final establishment = selected.first;
+
+    return _OwnerDashboardShell(
+      onSignOut: _signOut,
+      navItems: const [
+        _OwnerNavItem(icon: Icons.dashboard_outlined, label: 'Overview'),
+        _OwnerNavItem(icon: Icons.store_outlined, label: 'Details'),
+        _OwnerNavItem(icon: Icons.local_activity_outlined, label: 'Activities'),
+        _OwnerNavItem(icon: Icons.rate_review_outlined, label: 'Reviews'),
+      ],
+      pages: [
+        _OwnerOverview(
+          establishments: _establishments,
+          selected: establishment,
+          onSelect: _selectEstablishment,
+          onRetry: _load,
+        ),
+        _EstablishmentDetails(establishment: establishment),
+        const _UnavailableOwnerModule(
+          title: 'Activity management',
+          message:
+              'Activity records can’t be managed here because an authorized owner-scoped activity service is not available.',
+          icon: Icons.local_activity_outlined,
+        ),
+        const _UnavailableOwnerModule(
+          title: 'Reviews',
+          message:
+              'Owner-scoped review access is not available in the current verified application contract.',
+          icon: Icons.rate_review_outlined,
+        ),
+      ],
+    );
+  }
+}
+
+class _OwnerNavItem {
+  const _OwnerNavItem({required this.icon, required this.label});
+  final IconData icon;
+  final String label;
+}
+
+class _OwnerDashboardShell extends StatefulWidget {
+  const _OwnerDashboardShell({
+    required this.navItems,
+    required this.pages,
+    required this.onSignOut,
+  });
+  final List<_OwnerNavItem> navItems;
+  final List<Widget> pages;
+  final VoidCallback onSignOut;
+
+  @override
+  State<_OwnerDashboardShell> createState() => _OwnerDashboardShellState();
+}
+
+class _OwnerDashboardShellState extends State<_OwnerDashboardShell> {
+  int _selectedIndex = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 720;
+    return Scaffold(
+      backgroundColor: const Color(0xFFF4F7FC),
+      appBar: AppBar(
+        backgroundColor: AppPalette.deepNavy,
+        foregroundColor: Colors.white,
+        title: const Text('Owner workspace'),
+        actions: [
+          IconButton(
+            tooltip: 'Sign out',
+            onPressed: widget.onSignOut,
+            icon: const Icon(Icons.logout_rounded),
+          ),
+        ],
+      ),
+      body: Row(
+        children: [
+          if (wide)
+            NavigationRail(
+              selectedIndex: _selectedIndex,
+              onDestinationSelected: (index) =>
+                  setState(() => _selectedIndex = index),
+              labelType: NavigationRailLabelType.all,
+              destinations: widget.navItems
+                  .map(
+                    (item) => NavigationRailDestination(
+                      icon: Icon(item.icon),
+                      label: Text(item.label),
+                    ),
+                  )
+                  .toList(growable: false),
+            ),
+          Expanded(
+            child: IndexedStack(index: _selectedIndex, children: widget.pages),
+          ),
+        ],
+      ),
+      bottomNavigationBar: wide
+          ? null
+          : NavigationBar(
+              selectedIndex: _selectedIndex,
+              onDestinationSelected: (index) =>
+                  setState(() => _selectedIndex = index),
+              destinations: widget.navItems
+                  .map(
+                    (item) => NavigationDestination(
+                      icon: Icon(item.icon),
+                      label: item.label,
+                    ),
+                  )
+                  .toList(growable: false),
+            ),
+    );
+  }
+}
+
+class _OwnerEmptyState extends StatelessWidget {
+  const _OwnerEmptyState({
+    required this.error,
+    required this.onRetry,
+    required this.onSignOut,
+  });
+
+  final String? error;
+  final VoidCallback onRetry;
+  final VoidCallback onSignOut;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: const Color(0xFFF4F7FC),
+    appBar: AppBar(
+      title: const Text('Owner workspace'),
+      actions: [
+        IconButton(
+          tooltip: 'Sign out',
+          onPressed: onSignOut,
+          icon: const Icon(Icons.logout),
+        ),
+      ],
+    ),
+    body: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                error == null ? Icons.store_outlined : Icons.cloud_off_outlined,
+                size: 56,
+                color: AppPalette.blue,
+              ),
+              const SizedBox(height: 16),
+              Text(
+                error == null
+                    ? 'No establishment linked'
+                    : 'Establishments unavailable',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                error ??
+                    'No establishment is currently linked to this owner account. Contact an authorized administrator for help.',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 20),
+              if (error != null)
+                OutlinedButton.icon(
+                  onPressed: onRetry,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Try again'),
+                ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _OwnerOverview extends StatelessWidget {
+  const _OwnerOverview({
+    required this.establishments,
+    required this.selected,
+    required this.onSelect,
+    required this.onRetry,
+  });
+
+  final List<Establishment> establishments;
+  final Establishment selected;
+  final ValueChanged<String?> onSelect;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => _OwnerPageFrame(
+    children: [
+      Text(
+        'Your workspace',
+        style: Theme.of(
+          context,
+        ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
+      ),
+      const SizedBox(height: 6),
+      const Text(
+        'Manage information for establishments authorized to this account.',
+      ),
+      const SizedBox(height: 22),
+      _EstablishmentPicker(
+        establishments: establishments,
+        selected: selected,
+        onSelect: onSelect,
+      ),
+      const SizedBox(height: 18),
+      _SurfaceCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const _Eyebrow('SELECTED ESTABLISHMENT'),
+            const SizedBox(height: 8),
+            Text(
+              selected.name,
+              key: const Key('owner-selected-name'),
+              style: Theme.of(
+                context,
+              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+              overflow: TextOverflow.ellipsis,
+              maxLines: 3,
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _StatusChip(
+                  label: switch (selected.isVerified) {
+                    true => 'Verified',
+                    false => 'Not verified',
+                    null => 'Verification status unavailable',
+                  },
+                  good: selected.isVerified == true,
+                ),
+                _StatusChip(label: 'Accreditation unavailable', good: false),
+                _StatusChip(label: 'Active status unavailable', good: false),
+                _StatusChip(
+                  label: 'Public listing status unavailable',
+                  good: false,
+                ),
+              ],
             ),
           ],
         ),
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(32),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.store_outlined, size: 64, color: _P.inkSoft),
-                const SizedBox(height: 16),
-                const Text(
-                  'No establishment linked',
-                  style: TextStyle(
-                    color: _P.deepNavy,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  _error ??
-                      'Ask an administrator to link your account to an establishment in the database.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: _P.inkSoft),
-                ),
-                const SizedBox(height: 20),
-                ElevatedButton(
-                  onPressed: _loadEstablishment,
-                  style: ElevatedButton.styleFrom(backgroundColor: _P.blue),
-                  child: const Text(
-                    'Retry',
-                    style: TextStyle(color: Colors.white),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    final est = _establishment!;
-    return RoleDashboardShell(
-      role: AppRole.establishmentOwner,
-      subtitle: est.name,
-      navItems: const [
-        RoleNavItem(icon: Icons.dashboard_rounded, label: 'Overview'),
-        RoleNavItem(icon: Icons.event_available_rounded, label: 'Bookings'),
-        RoleNavItem(icon: Icons.payments_rounded, label: 'Payments'),
-        RoleNavItem(icon: Icons.reviews_rounded, label: 'Reviews'),
-      ],
-      pages: [
-        _OverviewTab(establishmentId: est.id),
-        _BookingsTab(establishmentId: est.id),
-        _PaymentsTab(establishmentId: est.id),
-        _ReviewsTab(establishmentId: est.id),
-      ],
-    );
-  }
-}
-
-// ── Overview ──────────────────────────────────────────────────────────
-
-class _OverviewTab extends StatefulWidget {
-  final String establishmentId;
-  const _OverviewTab({required this.establishmentId});
-
-  @override
-  State<_OverviewTab> createState() => _OverviewTabState();
-}
-
-class _OverviewTabState extends State<_OverviewTab> {
-  EstablishmentOverviewStats? _stats;
-  List<ReservationRecord> _alerts = [];
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() => _loading = true);
-    try {
-      final stats = await EstablishmentService.getOverviewStats(
-        widget.establishmentId,
-      );
-      final alerts = await EstablishmentService.getArrivalAlerts(
-        widget.establishmentId,
-      );
-      if (mounted) {
-        setState(() {
-          _stats = stats;
-          _alerts = alerts;
-        });
-      }
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_loading)
-      return const Center(child: CircularProgressIndicator(color: _P.blue));
-
-    final stats = _stats!;
-    return RefreshIndicator(
-      onRefresh: _load,
-      color: _P.blue,
-      child: SingleChildScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(20),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 900),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Visitor Summary',
-                  style: TextStyle(
-                    color: _P.deepNavy,
-                    fontSize: 24,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                const SizedBox(height: 20),
-                LayoutBuilder(
-                  builder: (context, c) {
-                    final cols = c.maxWidth > 600 ? 3 : 1;
-                    return GridView.count(
-                      crossAxisCount: cols,
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      mainAxisSpacing: 12,
-                      crossAxisSpacing: 12,
-                      childAspectRatio: cols == 1 ? 2.8 : 2.2,
-                      children: [
-                        DashboardStatCard(
-                          title: 'Today\'s Visitors',
-                          value: '${stats.todayVisitors}',
-                          icon: Icons.people_rounded,
-                          accent: _P.blue,
-                        ),
-                        DashboardStatCard(
-                          title: 'Active Bookings',
-                          value: '${stats.activeBookings}',
-                          icon: Icons.event_available_rounded,
-                          accent: const Color(0xFF43A047),
-                        ),
-                        DashboardStatCard(
-                          title: 'Pending Payments',
-                          value: '₱${stats.pendingPayments.toStringAsFixed(0)}',
-                          icon: Icons.payments_rounded,
-                          accent: const Color(0xFFFFA726),
-                        ),
-                      ],
-                    );
-                  },
-                ),
-                const SizedBox(height: 28),
-                const DashboardSectionHeader(title: 'Arrival Alerts'),
-                const SizedBox(height: 12),
-                if (_alerts.isEmpty)
-                  const _EmptyState(message: 'No arrival alerts for today.')
-                else
-                  ..._alerts.map(
-                    (b) => _AlertTile(
-                      guestName: b.touristName ?? 'Guest',
-                      service: b.serviceName ?? 'Reservation',
-                      eta: '${b.etaMinutes} min',
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
       ),
-    );
-  }
-}
-
-class _AlertTile extends StatelessWidget {
-  final String guestName;
-  final String service;
-  final String eta;
-
-  const _AlertTile({
-    required this.guestName,
-    required this.service,
-    required this.eta,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _P.iceBlue),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: _P.iceBlue,
-              borderRadius: BorderRadius.circular(12),
+      const SizedBox(height: 18),
+      LayoutBuilder(
+        builder: (context, constraints) {
+          final columns = constraints.maxWidth >= 760 ? 3 : 1;
+          final cards = <Widget>[
+            _SummaryCard(
+              icon: Icons.store_mall_directory_outlined,
+              label: 'Authorized establishments',
+              value: '${establishments.length}',
+              detail: 'Loaded for this signed-in owner',
             ),
-            child: const Icon(
-              Icons.notifications_active_rounded,
-              color: _P.blue,
-              size: 20,
+            _SummaryCard(
+              icon: Icons.category_outlined,
+              label: 'Category',
+              value: selected.category,
+              detail: 'Current establishment record',
             ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  guestName,
-                  style: const TextStyle(
-                    color: _P.deepNavy,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                Text(
-                  service,
-                  style: const TextStyle(color: _P.inkSoft, fontSize: 12),
-                ),
+            _SummaryCard(
+              icon: Icons.place_outlined,
+              label: 'Address',
+              value: selected.address?.trim().isNotEmpty == true
+                  ? selected.address!.trim()
+                  : 'Not provided',
+              detail: 'Current establishment record',
+            ),
+          ];
+          if (columns == 1) return Column(children: cards);
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var i = 0; i < cards.length; i++) ...[
+                Expanded(child: cards[i]),
+                if (i != cards.length - 1) const SizedBox(width: 12),
               ],
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: const Color(0xFFE8F5E9),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Text(
-              'ETA $eta',
-              style: const TextStyle(
-                color: Color(0xFF388E3C),
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
+            ],
+          );
+        },
+      ),
+      const SizedBox(height: 18),
+      _SurfaceCard(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.info_outline, color: AppPalette.blue),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Text(
+                'Information shown here comes from the owner-scoped establishment record. Editing, activity, pricing, operating-hours, accreditation and publication actions are unavailable until their authorized service contracts are established.',
               ),
             ),
+            IconButton(
+              tooltip: 'Refresh establishments',
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
+class _EstablishmentPicker extends StatelessWidget {
+  const _EstablishmentPicker({
+    required this.establishments,
+    required this.selected,
+    required this.onSelect,
+  });
+
+  final List<Establishment> establishments;
+  final Establishment selected;
+  final ValueChanged<String?> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    if (establishments.length == 1) {
+      return _SurfaceCard(
+        child: Row(
+          children: [
+            const Icon(Icons.verified_user_outlined, color: AppPalette.blue),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                selected.name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return _SurfaceCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const _Eyebrow('SELECT AN ESTABLISHMENT'),
+          const SizedBox(height: 8),
+          DropdownButtonFormField<String>(
+            key: const Key('owner-establishment-selector'),
+            initialValue: selected.id,
+            isExpanded: true,
+            decoration: const InputDecoration(border: OutlineInputBorder()),
+            items: establishments
+                .map(
+                  (item) => DropdownMenuItem<String>(
+                    value: item.id,
+                    child: Text(item.name, overflow: TextOverflow.ellipsis),
+                  ),
+                )
+                .toList(growable: false),
+            onChanged: onSelect,
           ),
         ],
       ),
@@ -331,489 +556,248 @@ class _AlertTile extends StatelessWidget {
   }
 }
 
-// ── Bookings ──────────────────────────────────────────────────────────
-
-class _BookingsTab extends StatefulWidget {
-  final String establishmentId;
-  const _BookingsTab({required this.establishmentId});
+class _EstablishmentDetails extends StatelessWidget {
+  const _EstablishmentDetails({required this.establishment});
+  final Establishment establishment;
 
   @override
-  State<_BookingsTab> createState() => _BookingsTabState();
-}
-
-class _BookingsTabState extends State<_BookingsTab> {
-  List<ReservationRecord> _reservations = [];
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() => _loading = true);
-    try {
-      final data = await EstablishmentService.getReservations(
-        widget.establishmentId,
-      );
-      if (mounted) setState(() => _reservations = data);
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Color _statusColor(String status) => switch (status) {
-    'confirmed' => const Color(0xFF43A047),
-    'pending' => const Color(0xFFFFA726),
-    'cancelled' => Colors.redAccent,
-    _ => _P.inkSoft,
-  };
-
-  @override
-  Widget build(BuildContext context) {
-    if (_loading)
-      return const Center(child: CircularProgressIndicator(color: _P.blue));
-
-    return RefreshIndicator(
-      onRefresh: _load,
-      color: _P.blue,
-      child: SingleChildScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(20),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 900),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const DashboardSectionHeader(title: 'Manage Tourist Bookings'),
-                const SizedBox(height: 16),
-                if (_reservations.isEmpty)
-                  const _EmptyState(message: 'No reservations yet.')
-                else
-                  ..._reservations.map((b) {
-                    final statusColor = _statusColor(b.reservationStatus);
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
-                        boxShadow: [
-                          BoxShadow(
-                            color: _P.deepNavy.withValues(alpha: 0.04),
-                            blurRadius: 10,
-                          ),
-                        ],
-                      ),
-                      child: Row(
-                        children: [
-                          CircleAvatar(
-                            backgroundColor: _P.iceBlue,
-                            child: Text(
-                              (b.touristName ?? 'G')[0],
-                              style: const TextStyle(
-                                color: _P.deepNavy,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  b.touristName ?? 'Guest',
-                                  style: const TextStyle(
-                                    color: _P.deepNavy,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                Text(
-                                  '${b.serviceName ?? 'Reservation'} · ${b.paxCount} guest(s)',
-                                  style: const TextStyle(
-                                    color: _P.inkSoft,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: statusColor.withValues(alpha: 0.12),
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: Text(
-                                  b.reservationStatus.toUpperCase(),
-                                  style: TextStyle(
-                                    color: statusColor,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                formatDate(b.eta),
-                                style: const TextStyle(
-                                  color: _P.inkSoft,
-                                  fontSize: 11,
-                                ),
-                              ),
-                              if (b.reservationStatus == 'pending')
-                                TextButton(
-                                  onPressed: () async {
-                                    await EstablishmentService.updateReservationStatus(
-                                      b.id,
-                                      'confirmed',
-                                    );
-                                    _load();
-                                  },
-                                  child: const Text(
-                                    'Confirm',
-                                    style: TextStyle(fontSize: 11),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
-              ],
+  Widget build(BuildContext context) => _OwnerPageFrame(
+    children: [
+      Text(
+        'Establishment information',
+        style: Theme.of(
+          context,
+        ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
+      ),
+      const SizedBox(height: 6),
+      const Text(
+        'Read-only details returned by the current owner-scoped service.',
+      ),
+      const SizedBox(height: 18),
+      _SurfaceCard(
+        child: Column(
+          children: [
+            _DetailRow(label: 'Establishment', value: establishment.name),
+            _DetailRow(label: 'Category', value: establishment.category),
+            _DetailRow(
+              label: 'Address',
+              value: establishment.address?.trim().isNotEmpty == true
+                  ? establishment.address!.trim()
+                  : 'Not provided',
             ),
-          ),
+            _DetailRow(
+              label: 'Verification',
+              value: switch (establishment.isVerified) {
+                true => 'Verified',
+                false => 'Not verified',
+                null => 'Unavailable',
+              },
+            ),
+          ],
         ),
       ),
-    );
-  }
-}
-
-// ── Payments ──────────────────────────────────────────────────────────
-
-class _PaymentsTab extends StatefulWidget {
-  final String establishmentId;
-  const _PaymentsTab({required this.establishmentId});
-
-  @override
-  State<_PaymentsTab> createState() => _PaymentsTabState();
-}
-
-class _PaymentsTabState extends State<_PaymentsTab> {
-  List<PaymentRecord> _payments = [];
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() => _loading = true);
-    try {
-      final data = await EstablishmentService.getPayments(
-        widget.establishmentId,
-      );
-      if (mounted) setState(() => _payments = data);
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_loading)
-      return const Center(child: CircularProgressIndicator(color: _P.blue));
-
-    return RefreshIndicator(
-      onRefresh: _load,
-      color: _P.blue,
-      child: SingleChildScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(20),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 900),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Transaction Logs & Reservation Fees',
-                  style: TextStyle(
-                    color: _P.deepNavy,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                const SizedBox(height: 20),
-                const DashboardSectionHeader(title: 'Access Transaction Logs'),
-                const SizedBox(height: 12),
-                if (_payments.isEmpty)
-                  const _EmptyState(message: 'No payments recorded yet.')
-                else
-                  ..._payments.map((t) {
-                    final color = switch (t.status) {
-                      'paid' => const Color(0xFF43A047),
-                      'pending' => const Color(0xFFFFA726),
-                      _ => Colors.redAccent,
-                    };
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: _P.iceBlue),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(
-                            Icons.receipt_long_rounded,
-                            color: _P.blue,
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  t.touristName ?? 'Guest',
-                                  style: const TextStyle(
-                                    color: _P.deepNavy,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                Text(
-                                  t.paymentMethod ?? 'cash',
-                                  style: const TextStyle(
-                                    color: _P.inkSoft,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Text(
-                            '₱${t.amount.toStringAsFixed(0)}',
-                            style: const TextStyle(
-                              color: _P.deepNavy,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          if (t.status == 'pending')
-                            TextButton(
-                              onPressed: () async {
-                                await EstablishmentService.markPaymentPaid(
-                                  t.id,
-                                );
-                                _load();
-                              },
-                              child: const Text('Mark Paid'),
-                            )
-                          else
-                            Text(
-                              t.status.toUpperCase(),
-                              style: TextStyle(
-                                color: color,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12,
-                              ),
-                            ),
-                        ],
-                      ),
-                    );
-                  }),
-              ],
-            ),
-          ),
-        ),
+      const SizedBox(height: 14),
+      const _UnavailableNotice(
+        message:
+            'This application does not currently provide an authorized owner edit operation for these fields.',
       ),
-    );
-  }
+    ],
+  );
 }
 
-// ── Reviews ───────────────────────────────────────────────────────────
-
-class _ReviewsTab extends StatefulWidget {
-  final String establishmentId;
-  const _ReviewsTab({required this.establishmentId});
-
-  @override
-  State<_ReviewsTab> createState() => _ReviewsTabState();
-}
-
-class _ReviewsTabState extends State<_ReviewsTab> {
-  List<ReviewRecord> _reviews = [];
-  double _avgRating = 0;
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() => _loading = true);
-    try {
-      final reviews = await EstablishmentService.getReviews(
-        widget.establishmentId,
-      );
-      final avg = await EstablishmentService.getAverageRating(
-        widget.establishmentId,
-      );
-      if (mounted) {
-        setState(() {
-          _reviews = reviews;
-          _avgRating = avg;
-        });
-      }
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_loading)
-      return const Center(child: CircularProgressIndicator(color: _P.blue));
-
-    return RefreshIndicator(
-      onRefresh: _load,
-      color: _P.blue,
-      child: SingleChildScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(20),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 900),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Customer Feedback',
-                  style: TextStyle(
-                    color: _P.deepNavy,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                const SizedBox(height: 20),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DashboardStatCard(
-                        title: 'Average Rating',
-                        value: _avgRating > 0
-                            ? _avgRating.toStringAsFixed(1)
-                            : '—',
-                        icon: Icons.star_rounded,
-                        accent: const Color(0xFFFFA726),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: DashboardStatCard(
-                        title: 'Total Reviews',
-                        value: '${_reviews.length}',
-                        icon: Icons.rate_review_rounded,
-                        accent: _P.blue,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-                const DashboardSectionHeader(title: 'Recent Reviews'),
-                const SizedBox(height: 12),
-                if (_reviews.isEmpty)
-                  const _EmptyState(message: 'No reviews yet.')
-                else
-                  ..._reviews.map(
-                    (r) => Container(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Text(
-                                r.touristName ?? 'Guest',
-                                style: const TextStyle(
-                                  color: _P.deepNavy,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const Spacer(),
-                              ...List.generate(
-                                5,
-                                (i) => Icon(
-                                  i < r.stars
-                                      ? Icons.star_rounded
-                                      : Icons.star_outline_rounded,
-                                  size: 16,
-                                  color: const Color(0xFFFFA726),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            r.reviewText ?? '',
-                            style: const TextStyle(
-                              color: _P.inkSoft,
-                              fontSize: 13,
-                              height: 1.4,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _EmptyState extends StatelessWidget {
+class _UnavailableOwnerModule extends StatelessWidget {
+  const _UnavailableOwnerModule({
+    required this.title,
+    required this.message,
+    required this.icon,
+  });
+  final String title;
   final String message;
-  const _EmptyState({required this.message});
+  final IconData icon;
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(32),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _P.iceBlue),
+  Widget build(BuildContext context) => _OwnerPageFrame(
+    children: [
+      Text(
+        title,
+        style: Theme.of(
+          context,
+        ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
       ),
-      child: Text(
-        message,
-        textAlign: TextAlign.center,
-        style: const TextStyle(color: _P.inkSoft),
+      const SizedBox(height: 14),
+      _SurfaceCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, color: AppPalette.blue, size: 30),
+            const SizedBox(height: 12),
+            const _StatusChip(label: 'Unavailable', good: false),
+            const SizedBox(height: 12),
+            Text(message),
+          ],
+        ),
       ),
-    );
-  }
+    ],
+  );
+}
+
+class _OwnerPageFrame extends StatelessWidget {
+  const _OwnerPageFrame({required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+    color: const Color(0xFFF4F7FC),
+    child: SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1080),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: children,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _SurfaceCard extends StatelessWidget {
+  const _SurfaceCard({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(18),
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: AppPalette.iceBlue),
+    ),
+    child: child,
+  );
+}
+
+class _SummaryCard extends StatelessWidget {
+  const _SummaryCard({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.detail,
+  });
+  final IconData icon;
+  final String label;
+  final String value;
+  final String detail;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: _SurfaceCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: AppPalette.blue),
+          const SizedBox(height: 12),
+          Text(label, style: Theme.of(context).textTheme.labelLarge),
+          const SizedBox(height: 5),
+          Text(
+            value,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 4),
+          Text(detail, style: Theme.of(context).textTheme.bodySmall),
+        ],
+      ),
+    ),
+  );
+}
+
+class _DetailRow extends StatelessWidget {
+  const _DetailRow({required this.label, required this.value});
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 10),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 125,
+          child: Text(
+            label,
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(child: Text(value, softWrap: true)),
+      ],
+    ),
+  );
+}
+
+class _Eyebrow extends StatelessWidget {
+  const _Eyebrow(this.label);
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    label,
+    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+      color: AppPalette.inkSoft,
+      letterSpacing: 1.1,
+      fontWeight: FontWeight.w800,
+    ),
+  );
+}
+
+class _StatusChip extends StatelessWidget {
+  const _StatusChip({required this.label, required this.good});
+  final String label;
+  final bool good;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+    decoration: BoxDecoration(
+      color: good ? const Color(0xFFE4F4EC) : const Color(0xFFF0F2F5),
+      borderRadius: BorderRadius.circular(30),
+    ),
+    child: Text(
+      label,
+      style: TextStyle(
+        color: good ? const Color(0xFF176B45) : AppPalette.inkSoft,
+        fontWeight: FontWeight.w700,
+        fontSize: 12,
+      ),
+    ),
+  );
+}
+
+class _UnavailableNotice extends StatelessWidget {
+  const _UnavailableNotice({required this.message});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => _SurfaceCard(
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Icon(Icons.info_outline, color: AppPalette.blue),
+        const SizedBox(width: 12),
+        Expanded(child: Text(message)),
+      ],
+    ),
+  );
 }

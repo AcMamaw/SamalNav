@@ -222,6 +222,75 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'CARS cards preserve normalized scores and selection responsively',
+    (tester) async {
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      tester.view.devicePixelRatio = 1;
+      const destinationName =
+          'North-Eastern Coastal Wildlife and Marine Reserve';
+      final ranking = _engine().rank([
+        _candidate(_recommendedId, destinationName),
+      ]);
+      final destination = DestinationRecord(
+        id: _recommendedId,
+        name: destinationName,
+        location: 'Samal Island',
+        lat: 7,
+        lng: 125,
+        category: 'Nature',
+        rating: 4.2,
+        status: 'active',
+        isVerified: true,
+        source: DestinationRecordSource.database,
+        hasUsableCoordinates: true,
+        hasUsableVisitDuration: true,
+      );
+
+      for (final width in [360.0, 390.0, 768.0, 1280.0, 1440.0]) {
+        tester.view.physicalSize = Size(width, 900);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: CarsRecommendationReviewPage(
+              key: ValueKey(width),
+              ranking: ranking,
+              destinations: [destination],
+              trip: TripConfiguration(
+                durationDays: 1,
+                availableHoursPerDay: 8,
+                origin: const TripOrigin(
+                  latitude: 7.1,
+                  longitude: 125.7,
+                  label: 'Selected trip origin',
+                ),
+              ),
+              carsRunReference: const CarsRunReference('responsive-cars-run'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final selection = find.byKey(Key('cars_select_$_recommendedId'));
+        await tester.scrollUntilVisible(
+          selection,
+          140,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(selection, findsOneWidget, reason: 'width=$width');
+        expect(find.text('CARS score 80.00%'), findsOneWidget);
+        expect(
+          tester.widget<CheckboxListTile>(selection).onChanged,
+          isNotNull,
+          reason: 'candidate is selectable at width=$width',
+        );
+        expect(tester.takeException(), isNull, reason: 'width=$width');
+      }
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('multi-day CARS draft requires an explicit day for each pick', (
     tester,
   ) async {

@@ -182,6 +182,64 @@ void main() {
       },
     );
 
+    test('omits workload variance when fixed day assignments cannot vary', () {
+      final dates = [
+        day1,
+        day1.add(const Duration(days: 1)),
+        day1.add(const Duration(days: 2)),
+      ];
+      final fixture = _fixture(
+        assessedAt: assessedAt,
+        dates: dates,
+        ids: const ['A', 'B'],
+        dayAssignments: const {
+          1: ['A'],
+          2: ['B'],
+          3: [],
+        },
+        routeValues: const {'O1->A': (4, 20), 'O2->B': (6, 30)},
+        visitMinutes: const {'A': 60, 'B': 120},
+        dailyCapacity: 480,
+      );
+      final optimizer = QualifiedMogaOptimizer(
+        populationSize: 8,
+        generations: 2,
+        randomSeed: 902,
+      );
+
+      final candidate = optimizer.evaluateCandidate(
+        input: fixture.input,
+        scheduleInputs: fixture.scheduleInputs,
+        destinationIdsByDay: const {
+          1: ['A'],
+          2: ['B'],
+          3: [],
+        },
+      );
+      expect(candidate.feasibility, MogaFeasibility.feasible);
+      expect(candidate.objectives.workloadVarianceApplicable, isFalse);
+      expect(candidate.objectives.dailyWorkloadUtilizationVariance, isNull);
+      expect(candidate.objectives.values, [10, 50]);
+      expect(candidate.days.map((day) => day.scheduledWorkloadMinutes), [
+        80,
+        150,
+        0,
+      ]);
+
+      final result = optimizer.optimize(
+        input: fixture.input,
+        scheduleInputs: fixture.scheduleInputs,
+      );
+      expect(
+        result.evaluatedCandidates.every(
+          (item) =>
+              !item.objectives.workloadVarianceApplicable &&
+              item.objectives.values?.length == 2,
+        ),
+        isTrue,
+      );
+    });
+
     test('missing route and missing eligibility remain Indeterminate', () {
       final fixture = _fixture(
         assessedAt: assessedAt,

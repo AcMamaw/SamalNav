@@ -8,6 +8,7 @@ import 'audit_service.dart';
 
 class EstablishmentService {
   static SupabaseClient get _client => Supabase.instance.client;
+  static String? get currentOwnerId => _client.auth.currentUser?.id;
 
   static Future<Establishment?> getMyEstablishment() async {
     final rows = await getMyEstablishments();

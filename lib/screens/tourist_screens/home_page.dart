@@ -5,12 +5,17 @@ import '../../models/review.dart';
 import '../../models/destination_record.dart';
 import '../../services/destination_service.dart';
 import '../../widgets/destination_review_section.dart';
+import '../../widgets/destination_photo.dart';
+import '../../utils/destination_photo_url.dart';
+import '../../services/tourist_favorites_repository.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 typedef _P = AppPalette;
 
 // ── Place Data Model ─────────────────────────────────────────────────
 class Place {
   final String? databaseId;
+  final DestinationRecord record;
   final String name;
   final String location;
   final double? rating;
@@ -21,12 +26,13 @@ class Place {
   final String description;
   final String price;
   final String owner;
-  final String imageUrl;
+  final String? imageUrl;
   final List<String> galleryUrls;
   bool isLiked;
 
   Place({
     this.databaseId,
+    required this.record,
     required this.name,
     required this.location,
     required this.rating,
@@ -71,250 +77,40 @@ class Place {
     }
 
     return Place(
-      databaseId: rec.id,
+      databaseId: rec.source == DestinationRecordSource.database
+          ? rec.id
+          : null,
+      record: rec,
       name: rec.name,
       location: rec.location,
       rating: rec.availableRating,
       ratingAvailable: rec.availableRating != null,
       category: rec.category,
       gradient: grad,
-      description: rec.description != null && rec.description!.isNotEmpty
-          ? rec.description!
-          : 'A verified destination in Samal Island with stunning views and local hospitality.',
+      description: rec.description?.trim().isNotEmpty == true
+          ? rec.description!.trim()
+          : 'No destination description is available.',
       price: rec.formattedPrice,
-      owner: rec.ownerName ?? 'Samal Tourism Board',
-      imageUrl: rec.primaryImageUrl,
+      owner: rec.ownerName?.trim().isNotEmpty == true
+          ? rec.ownerName!.trim()
+          : 'Owner information unavailable',
+      imageUrl: destinationPhotoUrl(
+        rec.imageUrl?.trim().isNotEmpty == true
+            ? rec.imageUrl!.trim()
+            : (rec.imageUrls.isNotEmpty ? rec.imageUrls.first : null),
+      ),
       galleryUrls: rec.galleryUrls,
       isLiked: false,
     );
   }
 }
 
-// ── All Samal Island Destinations ────────────────────────────────────
-List<Place> _allPlaces() => [
-  // ── Beach ──
-  Place(
-    name: 'Isla Reta Beach',
-    location: 'Talikud Island, Samal',
-    rating: 4.8,
-    category: 'Beach',
-    gradient: const [_P.blue, _P.deepNavy],
-    description:
-        'Crystal-clear waters and powdery white sand surrounded by lush coconut trees.',
-    price: 'Price not verified',
-    owner: 'Isla Reta Resort Management',
-    imageUrl:
-        'https://images.unsplash.com/photo-1544735716-392fe2489ffa?auto=format&fit=crop&w=600&q=80',
-    galleryUrls: [
-      'https://images.unsplash.com/photo-1559494007-9f5847c49d94?auto=format&fit=crop&w=400&q=80',
-      'https://images.unsplash.com/photo-1520454974749-611b7248ffdb?auto=format&fit=crop&w=400&q=80',
-      'https://images.unsplash.com/photo-1510414842594-a61c69b5ae57?auto=format&fit=crop&w=400&q=80',
-    ],
-    isLiked: true,
-  ),
-  Place(
-    name: 'Kaputian Beach',
-    location: 'South Samal',
-    rating: 4.9,
-    category: 'Beach',
-    gradient: const [_P.skyBlue, _P.navy],
-    description:
-        'A long stretch of fine white sand with calm, shallow waters perfect for families.',
-    price: 'Price not verified',
-    owner: 'Local Government Unit (LGU)',
-    imageUrl:
-        'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=600&q=80',
-  ),
-  Place(
-    name: 'Canibad Beach',
-    location: 'Babak District',
-    rating: 4.6,
-    category: 'Beach',
-    gradient: const [_P.skyBlue, _P.blue],
-    description:
-        'Hidden cove with turquoise water, great for cliff diving and snorkeling.',
-    price: 'Price not verified',
-    owner: 'Canibad Tourism Coop',
-    imageUrl:
-        'https://images.unsplash.com/photo-1439066615861-d1af74d74000?auto=format&fit=crop&w=600&q=80',
-    galleryUrls: [
-      'https://images.unsplash.com/photo-1519046904884-53103b34b206?auto=format&fit=crop&w=400&q=80',
-      'https://images.unsplash.com/photo-1468413253725-0d5181091126?auto=format&fit=crop&w=400&q=80',
-      'https://images.unsplash.com/photo-1484821582734-6c6c9a0e1bda?auto=format&fit=crop&w=400&q=80',
-    ],
-  ),
-  Place(
-    name: 'Paradise Island',
-    location: 'Penaplata, Samal',
-    rating: 4.7,
-    category: 'Beach',
-    gradient: const [_P.skyBlue, _P.navy],
-    description:
-        'Resort island with water sports, swimming pools, and beachfront cottages.',
-    price: 'Price not verified',
-    owner: 'Paradise Island Park & Beach Resort',
-    imageUrl:
-        'https://images.unsplash.com/photo-1506929562872-bb421503ef21?auto=format&fit=crop&w=600&q=80',
-  ),
-
-  // ── Forest ──
-  Place(
-    name: 'Hagimit Falls',
-    location: 'Cawag, Samal',
-    rating: 4.7,
-    category: 'Forest',
-    gradient: const [_P.blue, _P.navy],
-    description:
-        'Multi-tiered waterfall hidden in a lush tropical forest with natural rock pools.',
-    price: 'Price not verified',
-    owner: 'Samal Ecotourism Board',
-    imageUrl:
-        'https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?auto=format&fit=crop&w=600&q=80',
-  ),
-  Place(
-    name: 'Maxima Aquafun',
-    location: 'Babak District',
-    rating: 4.5,
-    category: 'Forest',
-    gradient: const [_P.skyBlue, _P.blue],
-    description:
-        'Nature park with zip lines, hanging bridges, and forest trails.',
-    price: 'Price not verified',
-    owner: 'Maxima Resort Group',
-    imageUrl:
-        'https://images.unsplash.com/photo-1538964173425-93884d739596?auto=format&fit=crop&w=600&q=80',
-    galleryUrls: [
-      'https://images.unsplash.com/photo-1448375240586-882707db888b?auto=format&fit=crop&w=400&q=80',
-      'https://images.unsplash.com/photo-1502082553048-f009c37129b9?auto=format&fit=crop&w=400&q=80',
-      'https://images.unsplash.com/photo-1476514525535-07fb3b4ae5f1?auto=format&fit=crop&w=400&q=80',
-    ],
-  ),
-  Place(
-    name: 'Ligid Cave',
-    location: 'San Antonio, Samal',
-    rating: 4.3,
-    category: 'Forest',
-    gradient: const [_P.skyBlue, _P.deepNavy],
-    description:
-        'Mysterious cave system inside a dense forest. Bring a guide and flashlight.',
-    price: 'Price not verified',
-    owner: 'San Antonio Local Guides',
-    imageUrl:
-        'https://images.unsplash.com/photo-1507163546605-a84d8ff1a3bb?auto=format&fit=crop&w=600&q=80',
-  ),
-
-  // ── Mountain ──
-  Place(
-    name: 'Mt. Puting Bato',
-    location: 'Peñaplata, Samal',
-    rating: 4.6,
-    category: 'Mountain',
-    gradient: const [_P.navy, _P.deepNavy],
-    description:
-        'A scenic hilltop with panoramic views of the Davao Gulf at sunrise.',
-    price: 'Price not verified',
-    owner: 'Peñaplata Tourism Council',
-    imageUrl:
-        'https://images.unsplash.com/photo-1454496522488-7a8e488e8606?auto=format&fit=crop&w=600&q=80',
-  ),
-  Place(
-    name: 'Bali-Bali View Deck',
-    location: 'Babak District',
-    rating: 4.4,
-    category: 'Mountain',
-    gradient: const [_P.blue, _P.navy],
-    description:
-        'Mountain view deck overlooking the sea, perfect for sunset watching.',
-    price: 'Price not verified',
-    owner: 'Bali-Bali Enterprises',
-    imageUrl:
-        'https://images.unsplash.com/photo-1501785888041-af3ef285b470?auto=format&fit=crop&w=600&q=80',
-  ),
-
-  // ── Island ──
-  Place(
-    name: 'Talikud Island',
-    location: 'South of Samal',
-    rating: 4.9,
-    category: 'Island',
-    gradient: const [_P.skyBlue, _P.deepNavy],
-    description:
-        'Secluded island paradise with pristine coral reefs and untouched beaches.',
-    price: 'Price not verified',
-    owner: 'Talikud LGU & Maritime',
-    imageUrl:
-        'https://images.unsplash.com/photo-1505118380757-91f5f5632de0?auto=format&fit=crop&w=600&q=80',
-  ),
-  Place(
-    name: 'Vanishing Island',
-    location: 'Samal Strait',
-    rating: 4.8,
-    category: 'Island',
-    gradient: const [_P.skyBlue, _P.navy],
-    description:
-        'A sandbar that appears only during low tide — a truly magical experience.',
-    price: 'Price not verified',
-    owner: 'Samal Boat Operators Assoc.',
-    imageUrl:
-        'https://images.unsplash.com/photo-1473116763269-255448993f66?auto=format&fit=crop&w=600&q=80',
-  ),
-  Place(
-    name: 'Coral Garden',
-    location: 'Talikud Island',
-    rating: 4.7,
-    category: 'Island',
-    gradient: const [_P.skyBlue, _P.blue],
-    description:
-        'Underwater paradise with vibrant coral formations and tropical fish.',
-    price: 'Price not verified',
-    owner: 'Talikud Marine Sanctuary',
-    imageUrl:
-        'https://images.unsplash.com/photo-1546026423-cc4642628d2b?auto=format&fit=crop&w=600&q=80',
-  ),
-];
-
-// ── Notification Data ────────────────────────────────────────────────
-class _Notif {
-  final String title;
-  final String body;
-  final String time;
-  final IconData icon;
-
-  const _Notif(this.title, this.body, this.time, this.icon);
-}
-
-const _notifications = [
-  _Notif(
-    'Welcome to SamalNav!',
-    'Start exploring the best spots on Samal Island.',
-    'Just now',
-    Icons.waving_hand_rounded,
-  ),
-  _Notif(
-    'New: Island Hopping Package',
-    '3-day island hopping is now available for ₱4,500/person.',
-    '2h ago',
-    Icons.card_travel_rounded,
-  ),
-  _Notif(
-    'Weekend Deal',
-    'Get 20% off Isla Reta entrance this Saturday!',
-    '5h ago',
-    Icons.local_offer_rounded,
-  ),
-  _Notif(
-    'Tide Alert',
-    'Vanishing Island will appear tomorrow 6AM – 10AM.',
-    '1d ago',
-    Icons.water_rounded,
-  ),
-];
-
-// ═════════════════════════════════════════════════════════════════════
-//  HOME PAGE
 // ═════════════════════════════════════════════════════════════════════
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  const HomePage({super.key, this.destinationLoader, this.favoritesRepository});
+
+  final Future<List<DestinationRecord>> Function()? destinationLoader;
+  final TouristFavoritesRepository? favoritesRepository;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -324,9 +120,10 @@ class _HomePageState extends State<HomePage> {
   final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
   String _selectedCategory = 'Beach';
-  late List<Place> _places;
-  late Timer _clockTimer;
-  DateTime _now = DateTime.now();
+  List<Place> _places = [];
+  bool _isLoadingPlaces = true;
+  bool _placesLoadFailed = false;
+  late final TouristFavoritesRepository _favoritesRepository;
 
   final _categories = [
     {'name': 'Beach', 'icon': Icons.beach_access_rounded},
@@ -342,32 +139,41 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
-    _places = _allPlaces();
+    _favoritesRepository =
+        widget.favoritesRepository ??
+        SupabaseTouristFavoritesRepository(Supabase.instance.client);
     _loadPlaces();
     _searchCtrl.addListener(() {
       setState(() => _searchQuery = _searchCtrl.text.toLowerCase());
-    });
-    _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      setState(() => _now = DateTime.now());
     });
   }
 
   Future<void> _loadPlaces() async {
     try {
-      final records = await DestinationService.getAll();
-      if (mounted && records.isNotEmpty) {
+      final records =
+          await (widget.destinationLoader?.call() ??
+              DestinationService.getAll());
+      if (mounted) {
         setState(() {
           _places = records.map((r) => Place.fromRecord(r)).toList();
+          _isLoadingPlaces = false;
+          _placesLoadFailed = false;
         });
+        _loadFavoriteIds();
       }
     } catch (e) {
       debugPrint('Error loading places in HomePage: $e');
+      if (mounted) {
+        setState(() {
+          _isLoadingPlaces = false;
+          _placesLoadFailed = true;
+        });
+      }
     }
   }
 
   @override
   void dispose() {
-    _clockTimer.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -399,155 +205,100 @@ class _HomePageState extends State<HomePage> {
         .toList();
   }
 
-  void _toggleFavorite(Place place) {
-    setState(() => place.isLiked = !place.isLiked);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          place.isLiked
-              ? 'Added ${place.name} to favorites'
-              : 'Removed ${place.name} from favorites',
-          style: const TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.w600,
+  Future<void> _loadFavoriteIds() async {
+    try {
+      final favorites = await _favoritesRepository.fetchCurrentUserFavorites();
+      if (!mounted) return;
+      final ids = favorites.map((favorite) => favorite.destinationId).toSet();
+      setState(() {
+        for (final place in _places) {
+          place.isLiked =
+              place.databaseId != null && ids.contains(place.databaseId);
+        }
+      });
+    } catch (_) {
+      // Discovery remains usable when a favorite read is unavailable.
+    }
+  }
+
+  Future<void> _toggleFavorite(Place place) async {
+    if (place.databaseId == null ||
+        place.record.source != DestinationRecordSource.database) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'This destination cannot be saved as an account favorite yet.',
           ),
         ),
-        backgroundColor: _P.deepNavy,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        duration: const Duration(seconds: 2),
-      ),
-    );
+      );
+      return;
+    }
+    if (_favoritesRepository.authenticatedUserId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Sign in to save destinations to Favorites.'),
+        ),
+      );
+      return;
+    }
+    final wasLiked = place.isLiked;
+    setState(() => place.isLiked = !wasLiked);
+    try {
+      if (wasLiked) {
+        await _favoritesRepository.remove(place.databaseId!);
+      } else {
+        await _favoritesRepository.add(place.record);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => place.isLiked = wasLiked);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not update Favorites. Please try again.'),
+          ),
+        );
+      }
+    }
   }
 
   void _showNotifications() {
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (_) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 40,
-            height: 4,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(50),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Container(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(context).size.height * 0.6,
-            ),
-            decoration: const BoxDecoration(
-              color: _P.white,
-              borderRadius: BorderRadius.only(
-                topLeft: Radius.circular(28),
-                topRight: Radius.circular(28),
+      builder: (context) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(28),
+        decoration: const BoxDecoration(
+          color: _P.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: const SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.notifications_none_rounded,
+                size: 40,
+                color: _P.inkSoft,
               ),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Padding(
-                  padding: EdgeInsets.all(20),
-                  child: Row(
-                    children: [
-                      Text(
-                        'Notifications',
-                        style: TextStyle(
-                          color: _P.deepNavy,
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      Spacer(),
-                      Text(
-                        '4 new',
-                        style: TextStyle(
-                          color: _P.blue,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
+              SizedBox(height: 12),
+              Text(
+                'No notifications available',
+                style: TextStyle(
+                  color: _P.deepNavy,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
                 ),
-                Flexible(
-                  child: ListView.separated(
-                    shrinkWrap: true,
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-                    itemCount: _notifications.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 12),
-                    itemBuilder: (_, i) {
-                      final n = _notifications[i];
-                      return Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: i == 0 ? _P.iceBlue : Colors.grey.shade50,
-                          borderRadius: BorderRadius.circular(18),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: i == 0 ? _P.blue : _P.iceBlue,
-                                shape: BoxShape.circle,
-                              ),
-                              child: Icon(
-                                n.icon,
-                                color: i == 0 ? Colors.white : _P.deepNavy,
-                                size: 18,
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    n.title,
-                                    style: const TextStyle(
-                                      color: _P.deepNavy,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    n.body,
-                                    style: const TextStyle(
-                                      color: _P.inkSoft,
-                                      fontSize: 12.5,
-                                      height: 1.3,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    n.time,
-                                    style: TextStyle(
-                                      color: _P.inkSoft.withValues(alpha: 0.6),
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
+              ),
+              SizedBox(height: 6),
+              Text(
+                'Notifications are not connected to a delivery service yet.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: _P.inkSoft),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -599,14 +350,18 @@ class _HomePageState extends State<HomePage> {
                         width: double.infinity,
                         height: 180,
                         decoration: BoxDecoration(
-                          image: DecorationImage(
-                            image: NetworkImage(place.imageUrl),
-                            fit: BoxFit.cover,
-                            colorFilter: ColorFilter.mode(
-                              Colors.black.withValues(alpha: 0.25),
-                              BlendMode.srcOver,
-                            ),
-                          ),
+                          image: place.imageUrl == null
+                              ? null
+                              : DecorationImage(
+                                  image: DestinationPhoto.provider(
+                                    place.imageUrl!,
+                                  ),
+                                  fit: BoxFit.cover,
+                                  colorFilter: ColorFilter.mode(
+                                    Colors.black.withValues(alpha: 0.25),
+                                    BlendMode.srcOver,
+                                  ),
+                                ),
                           gradient: LinearGradient(
                             colors: place.gradient,
                             begin: Alignment.topLeft,
@@ -810,20 +565,11 @@ class _HomePageState extends State<HomePage> {
                                 const SizedBox(width: 10),
                             itemBuilder: (ctx, i) => ClipRRect(
                               borderRadius: BorderRadius.circular(12),
-                              child: Image.network(
+                              child: DestinationPhoto(
                                 place.galleryUrls[i],
                                 width: 140,
                                 height: 100,
                                 fit: BoxFit.cover,
-                                errorBuilder: (_, _, _) => Container(
-                                  width: 140,
-                                  height: 100,
-                                  color: _P.iceBlue,
-                                  child: const Icon(
-                                    Icons.image_rounded,
-                                    color: _P.inkSoft,
-                                  ),
-                                ),
                               ),
                             ),
                           ),
@@ -861,8 +607,11 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ),
                       const SizedBox(height: 20),
-                      // Price + Book row
-                      Row(
+                      // Price and planning action wrap on narrow detail sheets.
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        runSpacing: 12,
                         children: [
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -886,7 +635,6 @@ class _HomePageState extends State<HomePage> {
                               ),
                             ],
                           ),
-                          const Spacer(),
                           GestureDetector(
                             onTap: () {
                               Navigator.pop(context);
@@ -963,57 +711,63 @@ class _HomePageState extends State<HomePage> {
               children: [
                 // ── Header ─────────────────────────────────────────────
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(2),
-                          decoration: const BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: LinearGradient(
-                              colors: [_P.blue, _P.skyBlue],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                          ),
-                          child: const CircleAvatar(
-                            radius: 20,
-                            backgroundColor: _P.white,
-                            child: Icon(
-                              Icons.person_rounded,
-                              color: _P.deepNavy,
-                              size: 22,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _getGreeting().toUpperCase(),
-                              style: const TextStyle(
-                                color: _P.inkSoft,
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 1.4,
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(2),
+                            decoration: const BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: LinearGradient(
+                                colors: [_P.blue, _P.skyBlue],
                               ),
                             ),
-                            const SizedBox(height: 2),
-                            const Text(
-                              'Hello, Explorer',
-                              style: TextStyle(
+                            child: const CircleAvatar(
+                              radius: 20,
+                              backgroundColor: _P.white,
+                              child: Icon(
+                                Icons.person_rounded,
                                 color: _P.deepNavy,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.2,
+                                size: 22,
                               ),
                             ),
-                          ],
-                        ),
-                      ],
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _getGreeting().toUpperCase(),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: _P.inkSoft,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 1.4,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                const Text(
+                                  'Hello, Explorer',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: _P.deepNavy,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -0.2,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     GestureDetector(
                       onTap: _showNotifications,
                       child: Container(
@@ -1029,26 +783,10 @@ class _HomePageState extends State<HomePage> {
                             ),
                           ],
                         ),
-                        child: Stack(
-                          children: [
-                            const Icon(
-                              Icons.notifications_none_rounded,
-                              color: _P.deepNavy,
-                              size: 22,
-                            ),
-                            Positioned(
-                              right: 0,
-                              top: 0,
-                              child: Container(
-                                width: 8,
-                                height: 8,
-                                decoration: const BoxDecoration(
-                                  color: _P.blue,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                            ),
-                          ],
+                        child: const Icon(
+                          Icons.notifications_none_rounded,
+                          color: _P.deepNavy,
+                          size: 22,
                         ),
                       ),
                     ),
@@ -1070,7 +808,26 @@ class _HomePageState extends State<HomePage> {
                 const SizedBox(height: 22),
 
                 // ── Weather Container ──────────────────────────────────
-                _buildWeatherCard(),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: _P.iceBlue,
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.cloud_off_rounded, color: _P.inkSoft),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Current weather is unavailable from a connected source.',
+                          style: TextStyle(color: _P.inkSoft),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
                 const SizedBox(height: 20),
 
                 // ── Search Bar ─────────────────────────────────────────
@@ -1282,7 +1039,11 @@ class _HomePageState extends State<HomePage> {
                     child: _filteredByCategory.isEmpty
                         ? Center(
                             child: Text(
-                              'No ${_selectedCategory.toLowerCase()} spots yet',
+                              _isLoadingPlaces
+                                  ? 'Loading destinations?'
+                                  : _placesLoadFailed
+                                  ? 'Destinations are unavailable.'
+                                  : 'No ${_selectedCategory.toLowerCase()} destinations available',
                               style: const TextStyle(
                                 color: _P.inkSoft,
                                 fontSize: 14,
@@ -1374,10 +1135,10 @@ class _HomePageState extends State<HomePage> {
 
                   // ── Popular Places ───────────────────────────────────
                   _sectionHeaderWithIcon(
-                    'Popular in Samal',
+                    'Destinations',
                     Icons.local_fire_department_rounded,
                     _P.blue,
-                    'Top rated',
+                    '',
                     onTap: () {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
@@ -1408,47 +1169,17 @@ class _HomePageState extends State<HomePage> {
                   ),
                   const SizedBox(height: 34),
 
-                  // ── Popular Packages ─────────────────────────────────
-                  _sectionHeader(
-                    'Popular Packages',
-                    'See all',
-                    onTap: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: const Text(
-                            'Viewing all packages...',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          backgroundColor: _P.navy,
-                          behavior: SnackBarBehavior.floating,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          duration: const Duration(seconds: 1),
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  _packageCard(
-                    'Island Hopping, 3 Days',
-                    'Samal · Talikud · Eden',
-                    '₱4,500 / person',
-                    'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=300&q=80',
-                  ),
-                  const SizedBox(height: 12),
-                  _packageCard(
-                    'Forest Trek & Falls',
-                    'Hagimit · Maxima · Ligid',
-                    '₱2,800 / person',
-                    'https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?auto=format&fit=crop&w=300&q=80',
-                  ),
-                  const SizedBox(height: 12),
-                  _packageCard(
-                    'Sunset Mountain Tour',
-                    'Mt. Puting Bato · Bali-Bali',
-                    '₱1,500 / person',
-                    'https://images.unsplash.com/photo-1501785888041-af3ef285b470?auto=format&fit=crop&w=300&q=80',
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      color: _P.iceBlue,
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: const Text(
+                      'Tour packages are not available from a connected source.',
+                      style: TextStyle(color: _P.inkSoft),
+                    ),
                   ),
                 ],
               ],
@@ -1471,14 +1202,16 @@ class _HomePageState extends State<HomePage> {
         width: 200,
         height: 260,
         decoration: BoxDecoration(
-          image: DecorationImage(
-            image: NetworkImage(place.imageUrl),
-            fit: BoxFit.cover,
-            colorFilter: ColorFilter.mode(
-              Colors.black.withValues(alpha: 0.25),
-              BlendMode.srcOver,
-            ),
-          ),
+          image: place.imageUrl == null
+              ? null
+              : DecorationImage(
+                  image: DestinationPhoto.provider(place.imageUrl!),
+                  fit: BoxFit.cover,
+                  colorFilter: ColorFilter.mode(
+                    Colors.black.withValues(alpha: 0.25),
+                    BlendMode.srcOver,
+                  ),
+                ),
           gradient: LinearGradient(
             colors: place.gradient,
             begin: Alignment.topLeft,
@@ -1578,6 +1311,15 @@ class _HomePageState extends State<HomePage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (place.record.source == DestinationRecordSource.fallback)
+                    const Text(
+                      'OFFLINE LISTING - NOT VERIFIED',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   Text(
                     place.name,
                     style: const TextStyle(
@@ -1626,14 +1368,16 @@ class _HomePageState extends State<HomePage> {
         width: 200,
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          image: DecorationImage(
-            image: NetworkImage(place.imageUrl),
-            fit: BoxFit.cover,
-            colorFilter: ColorFilter.mode(
-              Colors.black.withValues(alpha: 0.25),
-              BlendMode.srcOver,
-            ),
-          ),
+          image: place.imageUrl == null
+              ? null
+              : DecorationImage(
+                  image: DestinationPhoto.provider(place.imageUrl!),
+                  fit: BoxFit.cover,
+                  colorFilter: ColorFilter.mode(
+                    Colors.black.withValues(alpha: 0.25),
+                    BlendMode.srcOver,
+                  ),
+                ),
           gradient: LinearGradient(
             colors: place.gradient,
             begin: Alignment.topLeft,
@@ -1724,211 +1468,34 @@ class _HomePageState extends State<HomePage> {
   //  WEATHER CARD
   // ═══════════════════════════════════════════════════════════════════
 
-  Widget _buildWeatherCard() {
-    final months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    final days = [
-      'Monday',
-      'Tuesday',
-      'Wednesday',
-      'Thursday',
-      'Friday',
-      'Saturday',
-      'Sunday',
-    ];
-    final dayName = days[_now.weekday - 1];
-    final dateStr = '${months[_now.month - 1]} ${_now.day}, ${_now.year}';
-    final hour = _now.hour % 12 == 0 ? 12 : _now.hour % 12;
-    final minute = _now.minute.toString().padLeft(2, '0');
-    final second = _now.second.toString().padLeft(2, '0');
-    final amPm = _now.hour >= 12 ? 'PM' : 'AM';
-    final timeStr = '$hour:$minute:$second $amPm';
-
-    // Simulated weather based on time of day
-    final isNight = _now.hour < 6 || _now.hour >= 18;
-    final weatherIcon = isNight
-        ? Icons.nights_stay_rounded
-        : Icons.wb_sunny_rounded;
-    final weatherLabel = isNight ? 'Clear Night' : 'Partly Sunny';
-    final temp = isNight ? '26' : '32';
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [_P.navy, _P.deepNavy],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: _P.deepNavy.withValues(alpha: 0.3),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: Stack(
-        children: [
-          // Decorative circles
-          Positioned(
-            top: -20,
-            right: -20,
-            child: Container(
-              width: 100,
-              height: 100,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: Colors.white.withValues(alpha: 0.04),
-              ),
-            ),
-          ),
-          Positioned(
-            bottom: -30,
-            left: -10,
-            child: Container(
-              width: 70,
-              height: 70,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: Colors.white.withValues(alpha: 0.03),
-              ),
-            ),
-          ),
-          // Content
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              // Left side: date, time, location
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.calendar_today_rounded,
-                          color: _P.skyBlue,
-                          size: 14,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          '$dayName, $dateStr',
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      timeStr,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 28,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.5,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.location_on_rounded,
-                          color: _P.skyBlue,
-                          size: 14,
-                        ),
-                        const SizedBox(width: 4),
-                        const Text(
-                          'Samal Island, Davao',
-                          style: TextStyle(
-                            color: Colors.white60,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              // Right side: weather
-              Column(
-                children: [
-                  Icon(
-                    weatherIcon,
-                    color: isNight ? _P.skyBlue : const Color(0xFFFFA726),
-                    size: 40,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '$temp\u00B0C',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 22,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    weatherLabel,
-                    style: const TextStyle(
-                      color: Colors.white60,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ═══════════════════════════════════════════════════════════════════
-  //  HELPERS
-  // ═══════════════════════════════════════════════════════════════════
-
   Widget _sectionHeader(String title, String action, {VoidCallback? onTap}) {
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(
-          title,
-          style: const TextStyle(
-            color: _P.deepNavy,
-            fontSize: 18,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.2,
+        Expanded(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: _P.deepNavy,
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.2,
+            ),
           ),
         ),
         if (action.isNotEmpty)
           GestureDetector(
             onTap: onTap,
-            child: Text(
-              action,
-              style: const TextStyle(
-                color: _P.blue,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 8),
+              child: Text(
+                action,
+                style: const TextStyle(
+                  color: _P.blue,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
           ),
@@ -1944,32 +1511,40 @@ class _HomePageState extends State<HomePage> {
     VoidCallback? onTap,
   }) {
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Row(
-          children: [
-            Text(
-              title,
-              style: const TextStyle(
-                color: _P.deepNavy,
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.2,
+        Expanded(
+          child: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: _P.deepNavy,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(width: 6),
-            Icon(icon, color: iconColor, size: 20),
-          ],
+              const SizedBox(width: 6),
+              Icon(icon, color: iconColor, size: 20),
+            ],
+          ),
         ),
         if (action.isNotEmpty)
           GestureDetector(
             onTap: onTap,
-            child: Text(
-              action,
-              style: const TextStyle(
-                color: _P.blue,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 8),
+              child: Text(
+                action,
+                style: const TextStyle(
+                  color: _P.blue,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
           ),
@@ -1977,716 +1552,6 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _packageCard(
-    String title,
-    String subtitle,
-    String price,
-    String imageUrl,
-  ) {
-    return GestureDetector(
-      onTap: () => _showPackageDetailSheet(title),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(24),
-          boxShadow: [
-            BoxShadow(
-              color: _P.deepNavy.withValues(alpha: 0.05),
-              blurRadius: 16,
-              offset: const Offset(0, 8),
-            ),
-          ],
-        ),
-        child: Row(
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(18),
-              child: Image.network(
-                imageUrl,
-                width: 64,
-                height: 64,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => Container(
-                  width: 64,
-                  height: 64,
-                  color: _P.iceBlue,
-                  child: const Icon(Icons.image_rounded, color: _P.inkSoft),
-                ),
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      color: _P.deepNavy,
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    subtitle,
-                    style: const TextStyle(
-                      color: _P.inkSoft,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    price,
-                    style: const TextStyle(
-                      color: _P.navy,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            GestureDetector(
-              onTap: () => Navigator.of(
-                context,
-              ).pushReplacementNamed('/plan', arguments: {'package': title}),
-              child: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: const BoxDecoration(
-                  color: _P.iceBlue,
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.arrow_forward_rounded,
-                  color: _P.deepNavy,
-                  size: 18,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ═══════════════════════════════════════════════════════════════════
-  //  PACKAGE DETAIL SHEET — itinerary preview with resort photos
-  // ═══════════════════════════════════════════════════════════════════
-
-  void _showPackageDetailSheet(String title) {
-    // ── Package data ──
-    String distance;
-    String totalTime;
-    int stopsCount;
-    final Map<String, List<Map<String, String>>> days = {};
-
-    if (title.contains('Island Hopping')) {
-      distance = '24.5 km';
-      totalTime = '8.5 hrs';
-      stopsCount = 4;
-      days['Day 1'] = [
-        {
-          'name': 'Kaputian Beach',
-          'location': 'South Samal',
-          'time': '9:00 AM',
-          'duration': '2.5h',
-          'image':
-              'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=300&q=80',
-          'transit': '12.8 km · 25 min',
-        },
-        {
-          'name': 'Talikud Island',
-          'location': 'Kaputian District',
-          'time': '12:00 PM',
-          'duration': '3.0h',
-          'image':
-              'https://images.unsplash.com/photo-1505118380757-91f5f5632de0?auto=format&fit=crop&w=300&q=80',
-        },
-      ];
-      days['Day 2'] = [
-        {
-          'name': 'Vanishing Island',
-          'location': 'Babak District',
-          'time': '10:00 AM',
-          'duration': '3.0h',
-          'image':
-              'https://images.unsplash.com/photo-1473116763269-255448993f66?auto=format&fit=crop&w=300&q=80',
-        },
-      ];
-      days['Day 3'] = [
-        {
-          'name': 'Pearl Farm Resort',
-          'location': 'Kaputian, Samal',
-          'time': '11:00 AM',
-          'duration': '4.0h',
-          'image':
-              'https://images.unsplash.com/photo-1544735716-392fe2489ffa?auto=format&fit=crop&w=300&q=80',
-        },
-      ];
-    } else if (title.contains('Forest Trek')) {
-      distance = '18.2 km';
-      totalTime = '5.5 hrs';
-      stopsCount = 3;
-      days['Day 1'] = [
-        {
-          'name': 'Hagimit Falls',
-          'location': 'Penaplata, Samal',
-          'time': '8:30 AM',
-          'duration': '2.0h',
-          'image':
-              'https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?auto=format&fit=crop&w=300&q=80',
-          'transit': '4.5 km · 12 min',
-        },
-        {
-          'name': 'Maxima Aquafun',
-          'location': 'Penaplata, Samal',
-          'time': '10:42 AM',
-          'duration': '2.0h',
-          'image':
-              'https://images.unsplash.com/photo-1538964173425-93884d739596?auto=format&fit=crop&w=300&q=80',
-          'transit': '13.7 km · 28 min',
-        },
-        {
-          'name': 'Ligid Island Cave',
-          'location': 'Penaplata, Samal',
-          'time': '1:30 PM',
-          'duration': '1.5h',
-          'image':
-              'https://images.unsplash.com/photo-1510414842594-a61c69b5ae57?auto=format&fit=crop&w=300&q=80',
-        },
-      ];
-    } else {
-      distance = '11.3 km';
-      totalTime = '4.0 hrs';
-      stopsCount = 2;
-      days['Day 1'] = [
-        {
-          'name': 'Mt. Puting Bato',
-          'location': 'Bali-Bali, Samal',
-          'time': '3:00 PM',
-          'duration': '2.5h',
-          'image':
-              'https://images.unsplash.com/photo-1454496522488-7a8e488e8606?auto=format&fit=crop&w=300&q=80',
-          'transit': '5.1 km · 14 min',
-        },
-        {
-          'name': 'Bali-Bali View Deck',
-          'location': 'Penaplata, Samal',
-          'time': '5:45 PM',
-          'duration': '1.5h',
-          'image':
-              'https://images.unsplash.com/photo-1506929562872-bb421503ef21?auto=format&fit=crop&w=300&q=80',
-        },
-      ];
-    }
-
-    final now = DateTime.now();
-    final dateStr = '${_monthName(now.month)} ${now.day}, ${now.year}';
-
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (_) => Container(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.82,
-        ),
-        decoration: const BoxDecoration(
-          color: _P.white,
-          borderRadius: BorderRadius.only(
-            topLeft: Radius.circular(28),
-            topRight: Radius.circular(28),
-          ),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 12),
-            Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.grey.shade300,
-                borderRadius: BorderRadius.circular(50),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.only(
-                  left: 20,
-                  right: 20,
-                  bottom: 24,
-                  top: 8,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // ── Header card ──
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [_P.deepNavy, _P.navy],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        borderRadius: BorderRadius.circular(22),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.12),
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                child: const Icon(
-                                  Icons.auto_awesome_rounded,
-                                  color: Colors.white,
-                                  size: 20,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Optimized by MOGA',
-                                      style: TextStyle(
-                                        color: Colors.white.withValues(
-                                          alpha: 0.7,
-                                        ),
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      dateStr,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 20),
-                          Row(
-                            children: [
-                              _statColumn(
-                                Icons.straighten_rounded,
-                                distance,
-                                'Distance',
-                              ),
-                              Container(
-                                width: 1,
-                                height: 36,
-                                color: Colors.white.withValues(alpha: 0.15),
-                              ),
-                              _statColumn(
-                                Icons.schedule_rounded,
-                                totalTime,
-                                'Total time',
-                              ),
-                              Container(
-                                width: 1,
-                                height: 36,
-                                color: Colors.white.withValues(alpha: 0.15),
-                              ),
-                              _statColumn(
-                                Icons.location_on_rounded,
-                                '$stopsCount',
-                                'Stops',
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-
-                    // ── Route order header ──
-                    Row(
-                      children: [
-                        Container(
-                          width: 4,
-                          height: 22,
-                          decoration: BoxDecoration(
-                            color: _P.blue,
-                            borderRadius: BorderRadius.circular(50),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        const Text(
-                          'Route order',
-                          style: TextStyle(
-                            color: _P.deepNavy,
-                            fontSize: 17,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    const Padding(
-                      padding: EdgeInsets.only(left: 14),
-                      child: Text(
-                        'Stop-by-stop, in the order MOGA recommends.',
-                        style: TextStyle(
-                          color: _P.inkSoft,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-
-                    // ── Day-grouped timeline ──
-                    ...days.entries.expand((dayEntry) {
-                      final dayLabel = dayEntry.key;
-                      final stops = dayEntry.value;
-                      return [
-                        if (days.length > 1) ...[
-                          Container(
-                            margin: const EdgeInsets.only(bottom: 14),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              color: _P.iceBlue,
-                              borderRadius: BorderRadius.circular(50),
-                            ),
-                            child: Text(
-                              dayLabel,
-                              style: const TextStyle(
-                                color: _P.deepNavy,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ],
-                        ...stops.asMap().entries.map((e) {
-                          final idx = e.key;
-                          final stop = e.value;
-                          final isLast = idx == stops.length - 1;
-                          final transit = stop['transit'];
-                          return _buildTimelineStop(
-                            stop,
-                            isLast && (dayEntry.key == days.keys.last),
-                            transit,
-                          );
-                        }),
-                      ];
-                    }),
-
-                    const SizedBox(height: 24),
-
-                    // ── Action button ──
-                    GestureDetector(
-                      onTap: () {
-                        Navigator.pop(context);
-                        Navigator.of(context).pushReplacementNamed(
-                          '/plan',
-                          arguments: {'package': title},
-                        );
-                      },
-                      child: Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [_P.blue, Color(0xFF1E88E5)],
-                          ),
-                          borderRadius: BorderRadius.circular(50),
-                          boxShadow: [
-                            BoxShadow(
-                              color: _P.blue.withValues(alpha: 0.3),
-                              blurRadius: 16,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
-                        ),
-                        child: const Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.route_rounded,
-                              color: Colors.white,
-                              size: 20,
-                            ),
-                            SizedBox(width: 10),
-                            Text(
-                              'Open in Planner',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            SizedBox(width: 6),
-                            Icon(
-                              Icons.arrow_forward_rounded,
-                              color: Colors.white,
-                              size: 18,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  String _monthName(int m) {
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    return months[m - 1];
-  }
-
-  Widget _statColumn(IconData icon, String value, String label) {
-    return Expanded(
-      child: Column(
-        children: [
-          Icon(icon, color: Colors.white.withValues(alpha: 0.6), size: 18),
-          const SizedBox(height: 6),
-          Text(
-            value,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 16,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.55),
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTimelineStop(
-    Map<String, String> stop,
-    bool isLastStop,
-    String? transit,
-  ) {
-    return Column(
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Left: photo + timeline line
-            Column(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(50),
-                  child: Image.network(
-                    stop['image'] ?? '',
-                    width: 42,
-                    height: 42,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => CircleAvatar(
-                      radius: 21,
-                      backgroundColor: _P.iceBlue,
-                      child: const Icon(
-                        Icons.image_rounded,
-                        color: _P.blue,
-                        size: 18,
-                      ),
-                    ),
-                  ),
-                ),
-                if (!isLastStop)
-                  Container(
-                    width: 3,
-                    height: transit != null ? 44 : 16,
-                    margin: const EdgeInsets.symmetric(vertical: 4),
-                    decoration: BoxDecoration(
-                      color: _P.iceBlue,
-                      borderRadius: BorderRadius.circular(50),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(width: 14),
-            // Right: info card
-            Expanded(
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: _P.iceBlue.withValues(alpha: 0.45),
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            stop['name'] ?? '',
-                            style: const TextStyle(
-                              color: _P.deepNavy,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              const Icon(
-                                Icons.location_on_rounded,
-                                color: _P.navy,
-                                size: 12,
-                              ),
-                              const SizedBox(width: 3),
-                              Flexible(
-                                child: Text(
-                                  stop['location'] ?? '',
-                                  style: const TextStyle(
-                                    color: _P.inkSoft,
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(50),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.access_time_rounded,
-                            color: _P.blue,
-                            size: 13,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            stop['duration'] ?? '',
-                            style: const TextStyle(
-                              color: _P.deepNavy,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-        // Transit row
-        if (transit != null) ...[
-          Padding(
-            padding: const EdgeInsets.only(left: 56),
-            child: Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(50),
-                border: Border.all(color: _P.iceBlue, width: 1.2),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(
-                    Icons.directions_car_rounded,
-                    color: _P.blue,
-                    size: 13,
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    transit,
-                    style: const TextStyle(
-                      color: _P.inkSoft,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-        if (!isLastStop && transit == null) const SizedBox(height: 8),
-      ],
-    );
-  }
-
-  // ignore: unused_element
-  IconData _getCategoryIcon(String category) {
-    switch (category) {
-      case 'Beach':
-        return Icons.beach_access_rounded;
-      case 'Forest':
-        return Icons.park_rounded;
-      case 'Mountain':
-        return Icons.landscape_rounded;
-      case 'Island':
-        return Icons.water_rounded;
-      default:
-        return Icons.place_rounded;
-    }
-  }
-
-  // ── Rating Summary (Google Play Store Style) ──
   Widget _buildRatingSummary(String placeName, double? defaultRating) {
     final reviews = globalReviews[placeName] ?? [];
     final avgRating = defaultRating;
@@ -2705,12 +1570,16 @@ class _HomePageState extends State<HomePage> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text(
-              'Ratings and reviews',
-              style: TextStyle(
-                color: _P.deepNavy,
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
+            const Expanded(
+              child: Text(
+                'Ratings and reviews',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: _P.deepNavy,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
             ),
             IconButton(

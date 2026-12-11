@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../services/role_service.dart';
+import '../../theme/admin_portal_theme.dart';
 
 class CompleteSocialProfilePage extends StatefulWidget {
   const CompleteSocialProfilePage({super.key});
@@ -60,41 +61,46 @@ class _CompleteSocialProfilePageState extends State<CompleteSocialProfilePage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Complete your profile')),
-    body: Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  'Choose a username to finish setting up your tourist account.',
+  Widget build(BuildContext context) => Theme(
+    data: AdminPortalTheme.lightTheme,
+    child: Scaffold(
+      appBar: AppBar(title: const Text('Complete your profile')),
+      body: SingleChildScrollView(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Choose a username to finish setting up your tourist account.',
+                    ),
+                    const SizedBox(height: 20),
+                    TextFormField(
+                      controller: _usernameController,
+                      autocorrect: false,
+                      textCapitalization: TextCapitalization.none,
+                      decoration: const InputDecoration(labelText: 'Username'),
+                      validator: (value) =>
+                          RegExp(
+                            r'^[A-Za-z0-9_.]{4,30}$',
+                          ).hasMatch(value?.trim() ?? '')
+                          ? null
+                          : 'Use 4–30 letters, numbers, underscores, or periods',
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: _saving ? null : _save,
+                      child: Text(_saving ? 'Saving…' : 'Save username'),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 20),
-                TextFormField(
-                  controller: _usernameController,
-                  autocorrect: false,
-                  textCapitalization: TextCapitalization.none,
-                  decoration: const InputDecoration(labelText: 'Username'),
-                  validator: (value) =>
-                      RegExp(
-                        r'^[A-Za-z0-9_.]{4,30}$',
-                      ).hasMatch(value?.trim() ?? '')
-                      ? null
-                      : 'Use 4–30 letters, numbers, underscores, or periods',
-                ),
-                const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: _saving ? null : _save,
-                  child: Text(_saving ? 'Saving…' : 'Save username'),
-                ),
-              ],
+              ),
             ),
           ),
         ),

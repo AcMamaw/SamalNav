@@ -372,10 +372,7 @@ class QualifiedMogaOptimizer {
     ReservationAwareMogaContext? reservationContext,
   }) {
     final schedule = protectedScheduleGenesByDay ?? destinationIdsByDay;
-    // Multi-day schedules compare workload across all supplied days, including
-    // days with one fixed destination or no flexible stops. Reservation and
-    // overnight service still contributes to the day workload before variance.
-    final applicable = input.tripConfiguration.durationDays > 1;
+    final applicable = _workloadVarianceApplicable(input, reservationContext);
     return _evaluateCandidate(
       schedule,
       input,
@@ -459,8 +456,13 @@ class QualifiedMogaOptimizer {
       for (final day in input.assignedDays)
         day.dayNumber: List<String>.from(day.destinationIds),
     };
-    // The objective dimensions are fixed before any candidate evaluation.
-    final workloadVarianceApplicable = input.tripConfiguration.durationDays > 1;
+    // Keep objective dimensions fixed for the whole run. Workload variance is
+    // useful only when an eligible within-day order or protected-anchor gap can
+    // vary; tourist-assigned days are never reassigned by this optimizer.
+    final workloadVarianceApplicable = _workloadVarianceApplicable(
+      input,
+      reservationContext,
+    );
     var population = List.generate(
       populationSize,
       (_) => _randomCandidate(assignedDays, input, reservationContext),
@@ -757,6 +759,27 @@ class QualifiedMogaOptimizer {
       return byTime != 0 ? byTime : a.gene.compareTo(b.gene);
     });
     return rows.map((row) => row.gene).toList();
+  }
+
+  bool _workloadVarianceApplicable(
+    PreparedMogaOptimizationInput input,
+    ReservationAwareMogaContext? context,
+  ) {
+    if (input.tripConfiguration.durationDays <= 1) return false;
+
+    for (final day in input.assignedDays) {
+      final flexibleStopCount = day.destinationIds
+          .where((id) => !isProtectedCommitmentGene(id))
+          .length;
+      if (flexibleStopCount > 1) return true;
+
+      if (flexibleStopCount == 1 &&
+          context != null &&
+          _protectedAnchorsForDay(input, context, day.dayNumber).isNotEmpty) {
+        return true;
+      }
+    }
+    return false;
   }
 
   void _evaluatePopulation(

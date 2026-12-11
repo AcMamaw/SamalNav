@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../models/app_role.dart';
 import '../../services/admin_mfa_service.dart';
 import '../../services/role_service.dart';
+import '../../theme/admin_portal_theme.dart';
 
 class AdminMfaPage extends StatefulWidget {
   final AdminMfaService? service;
@@ -118,71 +119,80 @@ class _AdminMfaPageState extends State<AdminMfaPage> {
     final gate = _gate;
     final enrolling =
         gate?.disposition == AdminMfaDisposition.enrollmentRequired;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Administrator security verification')),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 520),
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: _loadError != null
-                ? Text(_loadError!)
-                : gate == null || (enrolling && _enrollment == null)
-                ? const CircularProgressIndicator()
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        enrolling
-                            ? 'Add this TOTP key to an authenticator app, then enter its six-digit code.'
-                            : 'Enter the current six-digit code from your authenticator app.',
+    return Theme(
+      data: AdminPortalTheme.lightTheme,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Administrator security verification'),
+        ),
+        body: SingleChildScrollView(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: _loadError != null
+                    ? Text(_loadError!)
+                    : gate == null || (enrolling && _enrollment == null)
+                    ? const CircularProgressIndicator()
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            enrolling
+                                ? 'Add this TOTP key to an authenticator app, then enter its six-digit code.'
+                                : 'Enter the current six-digit code from your authenticator app.',
+                          ),
+                          if (enrolling) ...[
+                            const SizedBox(height: 16),
+                            const Text('Authenticator setup URI'),
+                            SelectableText(_enrollment!.uri),
+                            const SizedBox(height: 12),
+                            const Text('Manual setup key'),
+                            SelectableText(_enrollment!.secret),
+                            const SizedBox(height: 12),
+                            const Text(
+                              'Keep this key private. It is shown only during enrollment.',
+                            ),
+                          ],
+                          const SizedBox(height: 20),
+                          TextField(
+                            controller: _codeController,
+                            keyboardType: TextInputType.number,
+                            maxLength: 6,
+                            decoration: const InputDecoration(
+                              labelText: 'Authenticator code',
+                            ),
+                          ),
+                          FilledButton(
+                            onPressed: _working ? null : _submit,
+                            child: Text(
+                              _working
+                                  ? 'Verifying…'
+                                  : enrolling
+                                  ? 'Verify and enable MFA'
+                                  : 'Verify and continue',
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Factor removal and account recovery are disabled here. Contact the authorized account administrator; no email or role-based bypass is available.',
+                          ),
+                          TextButton(
+                            onPressed: _working
+                                ? null
+                                : () async {
+                                    await RoleService.signOutAndGoLanding(
+                                      context,
+                                    );
+                                  },
+                            child: const Text('Sign out'),
+                          ),
+                        ],
                       ),
-                      if (enrolling) ...[
-                        const SizedBox(height: 16),
-                        const Text('Authenticator setup URI'),
-                        SelectableText(_enrollment!.uri),
-                        const SizedBox(height: 12),
-                        const Text('Manual setup key'),
-                        SelectableText(_enrollment!.secret),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Keep this key private. It is shown only during enrollment.',
-                        ),
-                      ],
-                      const SizedBox(height: 20),
-                      TextField(
-                        controller: _codeController,
-                        keyboardType: TextInputType.number,
-                        maxLength: 6,
-                        decoration: const InputDecoration(
-                          labelText: 'Authenticator code',
-                        ),
-                      ),
-                      FilledButton(
-                        onPressed: _working ? null : _submit,
-                        child: Text(
-                          _working
-                              ? 'Verifying…'
-                              : enrolling
-                              ? 'Verify and enable MFA'
-                              : 'Verify and continue',
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Factor removal and account recovery are disabled here. Contact the authorized account administrator; no email or role-based bypass is available.',
-                      ),
-                      TextButton(
-                        onPressed: _working
-                            ? null
-                            : () async {
-                                await RoleService.signOutAndGoLanding(context);
-                              },
-                        child: const Text('Sign out'),
-                      ),
-                    ],
-                  ),
+              ),
+            ),
           ),
         ),
       ),

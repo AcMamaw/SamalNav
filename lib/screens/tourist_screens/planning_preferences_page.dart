@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../models/tourist_planning_profile.dart';
 import '../../models/transport_catalog.dart';
 import '../../services/tourist_planning_profile_service.dart';
+import '../../theme/tourist_planning_theme.dart';
 import '../../theme/palette.dart';
 
 class PlanningPreferencesPage extends StatefulWidget {
@@ -379,6 +380,13 @@ class _PlanningPreferencesPageState extends State<PlanningPreferencesPage> {
 
   @override
   Widget build(BuildContext context) {
+    return Theme(
+      data: TouristPlanningTheme.light,
+      child: _buildPreferencesContent(context),
+    );
+  }
+
+  Widget _buildPreferencesContent(BuildContext context) {
     if (_loading) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }

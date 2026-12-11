@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/app_role.dart';
 import '../services/role_service.dart';
+import '../theme/admin_portal_theme.dart';
 import '../theme/palette.dart';
 
 typedef _P = AppPalette;
@@ -12,6 +13,8 @@ class RoleDashboardShell extends StatefulWidget {
   final List<Widget> pages;
   final String subtitle;
   final Widget? headerControl;
+  final bool useAdminPortalStyle;
+  final String? portalContextLabel;
 
   const RoleDashboardShell({
     super.key,
@@ -20,6 +23,8 @@ class RoleDashboardShell extends StatefulWidget {
     required this.pages,
     required this.subtitle,
     this.headerControl,
+    this.useAdminPortalStyle = false,
+    this.portalContextLabel,
   });
 
   @override
@@ -39,59 +44,120 @@ class _RoleDashboardShellState extends State<RoleDashboardShell> {
 
   @override
   Widget build(BuildContext context) {
-    final isWide = MediaQuery.of(context).size.width >= 720;
+    final width = MediaQuery.sizeOf(context).width;
+    final isWide = width >= 720;
+    final useRail = widget.useAdminPortalStyle && width >= 700;
+    final expandedRail = widget.useAdminPortalStyle && width >= 1040;
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFF4F7FC),
+    final scaffold = Scaffold(
+      backgroundColor: widget.useAdminPortalStyle
+          ? AdminPortalTheme.background
+          : const Color(0xFFF4F7FC),
       appBar: AppBar(
-        backgroundColor: _P.deepNavy,
-        foregroundColor: Colors.white,
-        elevation: 0,
+        backgroundColor: widget.useAdminPortalStyle
+            ? Colors.white
+            : _P.deepNavy,
+        foregroundColor: widget.useAdminPortalStyle
+            ? AdminPortalTheme.ink
+            : Colors.white,
+        surfaceTintColor: widget.useAdminPortalStyle
+            ? Colors.transparent
+            : null,
+        toolbarHeight: widget.useAdminPortalStyle ? 72 : null,
+        elevation: widget.useAdminPortalStyle ? 0 : null,
         title: Row(
           children: [
             Container(
-              padding: const EdgeInsets.all(7),
+              width: widget.useAdminPortalStyle ? 42 : null,
+              height: widget.useAdminPortalStyle ? 42 : null,
+              padding: widget.useAdminPortalStyle
+                  ? const EdgeInsets.all(8)
+                  : const EdgeInsets.all(7),
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(10),
+                color: widget.useAdminPortalStyle
+                    ? AdminPortalTheme.blue
+                    : Colors.white.withValues(alpha: 0.12),
+                gradient: widget.useAdminPortalStyle
+                    ? AdminPortalTheme.gradient
+                    : null,
+                borderRadius: BorderRadius.circular(
+                  widget.useAdminPortalStyle ? 14 : 10,
+                ),
               ),
-              child: const Icon(Icons.navigation_rounded, size: 18),
+              child: Icon(
+                widget.useAdminPortalStyle
+                    ? Icons.explore_rounded
+                    : Icons.navigation_rounded,
+                size: widget.useAdminPortalStyle ? 23 : 18,
+                color: Colors.white,
+              ),
             ),
             const SizedBox(width: 10),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'SamalNav',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-                Text(
-                  widget.subtitle,
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: Colors.white.withValues(alpha: 0.65),
-                    fontWeight: FontWeight.w500,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.useAdminPortalStyle ? 'SAMAL NAV' : 'SamalNav',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
-                ),
-              ],
+                  Text(
+                    widget.subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: widget.useAdminPortalStyle
+                          ? AdminPortalTheme.muted
+                          : Colors.white.withValues(alpha: 0.65),
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
         actions: [
           if (widget.headerControl != null) widget.headerControl!,
-          Container(
-            margin: const EdgeInsets.only(right: 8),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+          if (expandedRail)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Center(
+                child: Text(widget.portalContextLabel ?? 'Tourism Office'),
+              ),
             ),
-            child: Text(
-              widget.role.label,
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+          if (!widget.useAdminPortalStyle || width >= 420)
+            Container(
+              margin: const EdgeInsets.only(right: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: widget.useAdminPortalStyle
+                    ? const Color(0xFFEAF1FC)
+                    : Colors.white.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: widget.useAdminPortalStyle
+                      ? AdminPortalTheme.border
+                      : Colors.white.withValues(alpha: 0.2),
+                ),
+              ),
+              child: Text(
+                widget.role.label,
+                style: TextStyle(
+                  color: widget.useAdminPortalStyle
+                      ? AdminPortalTheme.ink
+                      : Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
-          ),
           IconButton(
             tooltip: 'Sign out',
             onPressed: _isSigningOut
@@ -101,12 +167,14 @@ class _RoleDashboardShellState extends State<RoleDashboardShell> {
                     await RoleService.signOutAndGoLanding(context);
                   },
             icon: _isSigningOut
-                ? const SizedBox(
+                ? SizedBox(
                     width: 18,
                     height: 18,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: Colors.white,
+                      color: widget.useAdminPortalStyle
+                          ? AdminPortalTheme.ink
+                          : Colors.white,
                     ),
                   )
                 : const Icon(Icons.logout_rounded),
@@ -115,13 +183,32 @@ class _RoleDashboardShellState extends State<RoleDashboardShell> {
       ),
       body: Row(
         children: [
-          if (isWide) _buildSideNav(),
+          if (useRail)
+            NavigationRail(
+              backgroundColor: Colors.white,
+              extended: expandedRail,
+              minExtendedWidth: 220,
+              selectedIndex: _selectedIndex,
+              onDestinationSelected: (index) =>
+                  setState(() => _selectedIndex = index),
+              indicatorColor: const Color(0xFFDCEBFF),
+              leading: const SizedBox(height: 12),
+              destinations: [
+                for (final item in widget.navItems)
+                  NavigationRailDestination(
+                    icon: Icon(item.icon, semanticLabel: item.label),
+                    label: Text(item.label),
+                  ),
+              ],
+            )
+          else if (isWide)
+            _buildSideNav(),
           Expanded(
             child: IndexedStack(index: _selectedIndex, children: widget.pages),
           ),
         ],
       ),
-      bottomNavigationBar: isWide
+      bottomNavigationBar: (isWide && !widget.useAdminPortalStyle) || useRail
           ? null
           : NavigationBar(
               selectedIndex: _selectedIndex,
@@ -136,6 +223,9 @@ class _RoleDashboardShellState extends State<RoleDashboardShell> {
                   .toList(),
             ),
     );
+    return widget.useAdminPortalStyle
+        ? Theme(data: AdminPortalTheme.lightTheme, child: scaffold)
+        : scaffold;
   }
 
   Widget _buildSideNav() {

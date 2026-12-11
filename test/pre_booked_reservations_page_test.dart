@@ -5,6 +5,35 @@ import 'package:samal_nav/models/destination_record.dart';
 import 'package:samal_nav/screens/tourist_screens/pre_booked_reservations_page.dart';
 
 void main() {
+  testWidgets('Pre-Booked overview fits phone, tablet, and desktop widths', (
+    tester,
+  ) async {
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    tester.view.devicePixelRatio = 1;
+
+    for (final width in [360.0, 390.0, 768.0, 1280.0, 1440.0]) {
+      tester.view.physicalSize = Size(width, 900);
+      await tester.pumpWidget(
+        MaterialApp(home: PreBookedReservationsPage(key: ValueKey(width))),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('No Pre-Booked arrangements added.'),
+        findsOneWidget,
+        reason: 'width=$width',
+      );
+      expect(
+        find.byKey(const Key('continue_without_prebooked')),
+        findsOneWidget,
+        reason: 'width=$width',
+      );
+      expect(tester.takeException(), isNull, reason: 'width=$width');
+    }
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('reservations are optional and can be continued without', (
     tester,
   ) async {

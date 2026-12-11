@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../theme/admin_portal_theme.dart';
 import '../../theme/palette.dart';
 import 'history_page.dart';
 import 'planning_preferences_page.dart';
@@ -439,9 +440,10 @@ class _ProfilePageState extends State<ProfilePage> {
   //  MAIN PROFILE VIEW
   // ═══════════════════════════════════════════════════════════════════
   Widget _buildMainProfile() {
+    final sidePadding = MediaQuery.sizeOf(context).width < 400 ? 20.0 : 24.0;
     return Padding(
       key: const ValueKey('main_profile'),
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
+      padding: EdgeInsets.fromLTRB(sidePadding, 16, sidePadding, 40),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -524,23 +526,6 @@ class _ProfilePageState extends State<ProfilePage> {
                               Icons.person_rounded,
                               size: 50,
                               color: _P.skyBlue,
-                            ),
-                          ),
-                          Positioned(
-                            bottom: 0,
-                            right: 0,
-                            child: Container(
-                              padding: const EdgeInsets.all(7),
-                              decoration: BoxDecoration(
-                                color: _P.skyBlue,
-                                shape: BoxShape.circle,
-                                border: Border.all(color: _P.navy, width: 2.5),
-                              ),
-                              child: const Icon(
-                                Icons.camera_alt_rounded,
-                                size: 14,
-                                color: _P.deepNavy,
-                              ),
                             ),
                           ),
                         ],
@@ -689,21 +674,6 @@ class _ProfilePageState extends State<ProfilePage> {
               icon: Icons.location_on_outlined,
               onTap: _requestLocation,
             ),
-            _HoverMenuItem(
-              title: 'Subscription',
-              icon: Icons.credit_card_rounded,
-            ),
-          ]),
-          const SizedBox(height: 24),
-
-          _buildSectionHeader('Data'),
-          const SizedBox(height: 12),
-          _menuCard([
-            _HoverMenuItem(
-              title: 'Clear cache',
-              icon: Icons.delete_outline_rounded,
-            ),
-            _HoverMenuItem(title: 'Clear history', icon: Icons.history_rounded),
           ]),
           const SizedBox(height: 30),
 
@@ -730,9 +700,10 @@ class _ProfilePageState extends State<ProfilePage> {
   //  EDIT PROFILE VIEW
   // ═══════════════════════════════════════════════════════════════════
   Widget _buildEditProfile() {
+    final sidePadding = MediaQuery.sizeOf(context).width < 400 ? 20.0 : 24.0;
     return Padding(
       key: const ValueKey('edit_profile'),
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
+      padding: EdgeInsets.fromLTRB(sidePadding, 16, sidePadding, 40),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -831,23 +802,6 @@ class _ProfilePageState extends State<ProfilePage> {
                     color: _P.skyBlue,
                   ),
                 ),
-                Positioned(
-                  bottom: 0,
-                  right: 0,
-                  child: Container(
-                    padding: const EdgeInsets.all(7),
-                    decoration: BoxDecoration(
-                      color: _P.blue,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 2.5),
-                    ),
-                    child: const Icon(
-                      Icons.camera_alt_rounded,
-                      size: 15,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
               ],
             ),
           ),
@@ -858,7 +812,12 @@ class _ProfilePageState extends State<ProfilePage> {
           const SizedBox(height: 14),
           _buildEditField('Full Name', _nameCtrl, Icons.person_rounded),
           const SizedBox(height: 14),
-          _buildEditField('Email address', _emailCtrl, Icons.email_rounded),
+          _buildEditField(
+            'Email address (managed by sign-in)',
+            _emailCtrl,
+            Icons.email_rounded,
+            readOnly: true,
+          ),
           const SizedBox(height: 14),
           _buildEditField(
             'Username',
@@ -984,8 +943,9 @@ class _ProfilePageState extends State<ProfilePage> {
   Widget _buildEditField(
     String label,
     TextEditingController controller,
-    IconData icon,
-  ) {
+    IconData icon, {
+    bool readOnly = false,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1016,6 +976,7 @@ class _ProfilePageState extends State<ProfilePage> {
           ),
           child: TextField(
             controller: controller,
+            readOnly: readOnly,
             style: const TextStyle(
               fontSize: 15,
               color: _P.deepNavy,
@@ -1328,6 +1289,13 @@ class _ProfilePageState extends State<ProfilePage> {
 
   @override
   Widget build(BuildContext context) {
+    return Theme(
+      data: AdminPortalTheme.lightTheme,
+      child: _buildProfileBody(context),
+    );
+  }
+
+  Widget _buildProfileBody(BuildContext context) {
     if (_isLoading) {
       return const Scaffold(
         backgroundColor: Colors.white,
@@ -1373,12 +1341,12 @@ class _ProfilePageState extends State<ProfilePage> {
     }
 
     return Scaffold(
-      backgroundColor: Colors.grey.shade50,
+      backgroundColor: AdminPortalTheme.background,
       body: SafeArea(
         child: SingleChildScrollView(
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 600),
+              constraints: const BoxConstraints(maxWidth: 840),
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 300),
                 child: _isEditing ? _buildEditProfile() : _buildMainProfile(),

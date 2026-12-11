@@ -4,6 +4,8 @@ import '../../models/destination_record.dart';
 import '../../models/pre_booked_reservation.dart';
 import '../../models/public_establishment_record.dart';
 import '../../services/establishment_directory_repository.dart';
+import '../../theme/tourist_planning_theme.dart';
+import '../../widgets/planning_content_frame.dart';
 
 bool _isUuid(String value) => RegExp(
   r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
@@ -166,6 +168,13 @@ class _PreBookedReservationsPageState extends State<PreBookedReservationsPage> {
 
   @override
   Widget build(BuildContext context) {
+    return Theme(
+      data: TouristPlanningTheme.light,
+      child: Builder(builder: _buildPage),
+    );
+  }
+
+  Widget _buildPage(BuildContext context) {
     final overlaps = assessReservationOverlaps(_reservations);
     final reservationById = {for (final item in _reservations) item.id: item};
     final unresolvedLocationCount = _reservations
@@ -174,83 +183,85 @@ class _PreBookedReservationsPageState extends State<PreBookedReservationsPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Pre-Booked arrangements')),
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Text(
-                      'Optional trip information',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    SizedBox(height: 8),
-                    Text(
-                      'These are arrangements you made outside SAMAL NAV. SAMAL NAV does not create, confirm, pay for, or cancel them. You can continue without adding any.',
-                    ),
-                    SizedBox(height: 6),
-                    Text(reservationVerificationLabel),
-                  ],
-                ),
-              ),
-            ),
-            if (overlaps.knownOverlaps.isNotEmpty)
-              _Notice(
-                key: const Key('prebooked_known_overlaps'),
-                message:
-                    'Known schedule overlap detected. Review the listed times; reservations are not changed automatically.',
-                error: true,
-              ),
-            if (overlaps.unassessedReservationIds.isNotEmpty)
-              _Notice(
-                key: const Key('prebooked_incomplete_schedule'),
-                message:
-                    'Some appointment schedules have no supplied end or duration. Their complete timing and route feasibility are unknown.',
-              ),
-            if (unresolvedLocationCount > 0)
-              _Notice(
-                key: const Key('prebooked_incomplete_location'),
-                message:
-                    '$unresolvedLocationCount arrangement(s) have no coordinates. Their location and route feasibility are unknown.',
-              ),
-            if (_reservations.isEmpty)
-              const Card(
-                child: ListTile(
-                  title: Text('No Pre-Booked arrangements added.'),
-                  subtitle: Text('This is optional.'),
-                ),
-              )
-            else
-              for (final reservation in _reservations)
-                _ReservationCard(
-                  reservation: reservation,
-                  directoryStatus: _directoryStatus(reservation),
-                  conflicts: overlaps.knownOverlaps.any(
-                    (overlap) =>
-                        overlap.firstReservationId == reservation.id ||
-                        overlap.secondReservationId == reservation.id,
+        child: PlanningContentFrame(
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: const [
+                      Text(
+                        'Optional trip information',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      SizedBox(height: 8),
+                      Text(
+                        'These are arrangements you made outside SAMAL NAV. SAMAL NAV does not create, confirm, pay for, or cancel them. You can continue without adding any.',
+                      ),
+                      SizedBox(height: 6),
+                      Text(reservationVerificationLabel),
+                    ],
                   ),
-                  onEdit: () => _edit(reservation),
-                  onRemove: () => _remove(reservation),
-                ),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              key: const Key('add_prebooked_reservation'),
-              onPressed: () => _edit(),
-              icon: const Icon(Icons.add),
-              label: const Text('Add an arrangement'),
-            ),
-            if (reservationById.isNotEmpty)
-              const Padding(
-                padding: EdgeInsets.only(top: 12),
-                child: Text(
-                  'Valid form data does not prove travel feasibility. Unknown locations or travel times remain unknown.',
                 ),
               ),
-          ],
+              if (overlaps.knownOverlaps.isNotEmpty)
+                _Notice(
+                  key: const Key('prebooked_known_overlaps'),
+                  message:
+                      'Known schedule overlap detected. Review the listed times; reservations are not changed automatically.',
+                  error: true,
+                ),
+              if (overlaps.unassessedReservationIds.isNotEmpty)
+                _Notice(
+                  key: const Key('prebooked_incomplete_schedule'),
+                  message:
+                      'Some appointment schedules have no supplied end or duration. Their complete timing and route feasibility are unknown.',
+                ),
+              if (unresolvedLocationCount > 0)
+                _Notice(
+                  key: const Key('prebooked_incomplete_location'),
+                  message:
+                      '$unresolvedLocationCount arrangement(s) have no coordinates. Their location and route feasibility are unknown.',
+                ),
+              if (_reservations.isEmpty)
+                const Card(
+                  child: ListTile(
+                    title: Text('No Pre-Booked arrangements added.'),
+                    subtitle: Text('This is optional.'),
+                  ),
+                )
+              else
+                for (final reservation in _reservations)
+                  _ReservationCard(
+                    reservation: reservation,
+                    directoryStatus: _directoryStatus(reservation),
+                    conflicts: overlaps.knownOverlaps.any(
+                      (overlap) =>
+                          overlap.firstReservationId == reservation.id ||
+                          overlap.secondReservationId == reservation.id,
+                    ),
+                    onEdit: () => _edit(reservation),
+                    onRemove: () => _remove(reservation),
+                  ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                key: const Key('add_prebooked_reservation'),
+                onPressed: () => _edit(),
+                icon: const Icon(Icons.add),
+                label: const Text('Add an arrangement'),
+              ),
+              if (reservationById.isNotEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(top: 12),
+                  child: Text(
+                    'Valid form data does not prove travel feasibility. Unknown locations or travel times remain unknown.',
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
       bottomNavigationBar: SafeArea(

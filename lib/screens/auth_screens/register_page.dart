@@ -154,9 +154,11 @@ class _RegisterPageState extends State<RegisterPage>
           fit: StackFit.expand,
           children: [
             // ── Background image ────────────────────────────────────────
-            Image.network(
-              'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=800&q=80',
+            Image.asset(
+              'assets/images/landing_samal_golden_hour.png',
               fit: BoxFit.cover,
+              alignment: const Alignment(-0.22, 0),
+              excludeFromSemantics: true,
               errorBuilder: (context, error, stackTrace) => Container(
                 decoration: const BoxDecoration(
                   gradient: LinearGradient(
@@ -177,9 +179,9 @@ class _RegisterPageState extends State<RegisterPage>
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   colors: [
-                    const Color(0xFF061020).withValues(alpha: 0.75),
-                    const Color(0xFF061020).withValues(alpha: 0.88),
-                    const Color(0xFF061020).withValues(alpha: 0.96),
+                    const Color(0xFF061020).withValues(alpha: 0.52),
+                    const Color(0xFF061020).withValues(alpha: 0.72),
+                    const Color(0xFF061020).withValues(alpha: 0.92),
                   ],
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
@@ -591,11 +593,13 @@ class _RegisterPageState extends State<RegisterPage>
                             const SizedBox(height: 36),
 
                             // Already have account
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
+                            Wrap(
+                              alignment: WrapAlignment.center,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 4,
                               children: [
                                 const Text(
-                                  'Already have an account?  ',
+                                  'Already have an account?',
                                   style: TextStyle(color: Colors.white60),
                                 ),
                                 GestureDetector(
@@ -683,11 +687,15 @@ class _RegisterPageState extends State<RegisterPage>
           children: [
             iconWidget,
             const SizedBox(width: 8),
-            Text(
-              label,
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ],

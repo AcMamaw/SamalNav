@@ -9,6 +9,8 @@ import '../../services/tourist_planning_profile_service.dart';
 import '../../services/tourist_planning_profile_trip_adapter.dart';
 import '../../services/establishment_directory_repository.dart';
 import '../../services/local_itinerary_draft_store.dart';
+import '../../theme/tourist_planning_theme.dart';
+import '../../widgets/planning_content_frame.dart';
 import 'cars_recommendation_review_page.dart';
 import 'planning_preferences_page.dart';
 import 'pre_booked_reservations_page.dart';
@@ -281,7 +283,12 @@ class _SystemGeneratedPlanningPageState
   String get _emptyStatusMessage => _emptyStatus.summary;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Theme(
+    data: TouristPlanningTheme.light,
+    child: Builder(builder: _buildPage),
+  );
+
+  Widget _buildPage(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: const Text('System-generated planning'),
       actions: [
@@ -294,68 +301,111 @@ class _SystemGeneratedPlanningPageState
       ],
     ),
     body: SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          _TripSummary(trip: _recommendationTrip ?? widget.trip),
-          const SizedBox(height: 16),
-          _profileCard(),
-          const SizedBox(height: 16),
-          if (_loading)
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(20),
+      child: PlanningContentFrame(
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            _TripSummary(trip: _recommendationTrip ?? widget.trip),
+            const SizedBox(height: 16),
+            _profileCard(),
+            const SizedBox(height: 16),
+            if (_loading)
+              const Card(
+                child: Padding(
+                  padding: EdgeInsets.all(20),
+                  child: Column(
+                    children: [
+                      CircularProgressIndicator(),
+                      SizedBox(height: 12),
+                      Text('Checking available CARS recommendation data…'),
+                    ],
+                  ),
+                ),
+              )
+            else if (!_hasStartedRecommendations)
+              FilledButton.icon(
+                key: const Key('generate_cars_recommendations'),
+                onPressed: _profileLoading
+                    ? null
+                    : () => _loadRecommendations(
+                        useConfirmedProfile: _profileError == null,
+                      ),
+                icon: const Icon(Icons.travel_explore),
+                label: Text(
+                  _profileError == null
+                      ? 'Generate recommendations'
+                      : 'Continue with current trip settings',
+                ),
+              )
+            else if (_error != null)
+              Card(
+                key: const Key('cars_provider_unavailable'),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Recommendations unavailable',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(_error!),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'The destination directory may contain ratings, raw '
+                        'prices, and coordinates, but the app has no verified '
+                        'activity-match or weather provider, no trusted rating '
+                        'freshness contract, and no approved mapping from '
+                        'inputs to all six normalized CARS scores and weights. '
+                        'The bundled offline destination list is not used as '
+                        'a recommendation source.',
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        key: const Key('retry_cars_recommendations'),
+                        onPressed: () => _loadRecommendations(),
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('Try again'),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else if (_empty)
+              Card(
+                key: const Key('cars_provider_empty'),
                 child: Column(
                   children: [
-                    CircularProgressIndicator(),
-                    SizedBox(height: 12),
-                    Text('Checking available CARS recommendation data…'),
+                    ListTile(
+                      leading: Icon(Icons.info_outline),
+                      title: Text(
+                        'No qualified recommendations are available.',
+                      ),
+                      subtitle: Text(_emptyStatusMessage),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('retry_cars_empty'),
+                      onPressed: () => _loadRecommendations(),
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Try again'),
+                    ),
                   ],
                 ),
-              ),
-            )
-          else if (!_hasStartedRecommendations)
-            FilledButton.icon(
-              key: const Key('generate_cars_recommendations'),
-              onPressed: _profileLoading
-                  ? null
-                  : () => _loadRecommendations(
-                      useConfirmedProfile: _profileError == null,
-                    ),
-              icon: const Icon(Icons.travel_explore),
-              label: Text(
-                _profileError == null
-                    ? 'Generate recommendations'
-                    : 'Continue with current trip settings',
-              ),
-            )
-          else if (_error != null)
-            Card(
-              key: const Key('cars_provider_unavailable'),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
+              )
+            else
+              Card(
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Recommendations unavailable',
-                      style: TextStyle(fontWeight: FontWeight.w700),
+                    const ListTile(
+                      leading: Icon(Icons.info_outline),
+                      title: Text('Recommendation review closed'),
+                      subtitle: Text(
+                        'You can retry to reopen the recommendation review.',
+                      ),
                     ),
-                    const SizedBox(height: 8),
-                    Text(_error!),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'The destination directory may contain ratings, raw '
-                      'prices, and coordinates, but the app has no verified '
-                      'activity-match or weather provider, no trusted rating '
-                      'freshness contract, and no approved mapping from '
-                      'inputs to all six normalized CARS scores and weights. '
-                      'The bundled offline destination list is not used as '
-                      'a recommendation source.',
-                    ),
-                    const SizedBox(height: 12),
                     OutlinedButton.icon(
-                      key: const Key('retry_cars_recommendations'),
+                      key: const Key('retry_cars_closed'),
                       onPressed: () => _loadRecommendations(),
                       icon: const Icon(Icons.refresh),
                       label: const Text('Try again'),
@@ -363,47 +413,8 @@ class _SystemGeneratedPlanningPageState
                   ],
                 ),
               ),
-            )
-          else if (_empty)
-            Card(
-              key: const Key('cars_provider_empty'),
-              child: Column(
-                children: [
-                  ListTile(
-                    leading: Icon(Icons.info_outline),
-                    title: Text('No qualified recommendations are available.'),
-                    subtitle: Text(_emptyStatusMessage),
-                  ),
-                  OutlinedButton.icon(
-                    key: const Key('retry_cars_empty'),
-                    onPressed: () => _loadRecommendations(),
-                    icon: const Icon(Icons.refresh),
-                    label: const Text('Try again'),
-                  ),
-                ],
-              ),
-            )
-          else
-            Card(
-              child: Column(
-                children: [
-                  const ListTile(
-                    leading: Icon(Icons.info_outline),
-                    title: Text('Recommendation review closed'),
-                    subtitle: Text(
-                      'You can retry to reopen the recommendation review.',
-                    ),
-                  ),
-                  OutlinedButton.icon(
-                    key: const Key('retry_cars_closed'),
-                    onPressed: () => _loadRecommendations(),
-                    icon: const Icon(Icons.refresh),
-                    label: const Text('Try again'),
-                  ),
-                ],
-              ),
-            ),
-        ],
+          ],
+        ),
       ),
     ),
   );

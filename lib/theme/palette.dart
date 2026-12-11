@@ -11,4 +11,7 @@ class AppPalette {
   static const navy = Color(0xFF13315C); // secondary dark
   static const deepNavy = Color(0xFF0A1F44); // darkest, for headline text
   static const inkSoft = Color(0xFF5B6B85); // muted slate for secondary text
+  static const landingMidnight = Color(0xFF061020);
+  static const landingBlue = Color(0xFF0D3B6E);
+  static const landingSurface = Color(0xFF0D1B2A);
 }

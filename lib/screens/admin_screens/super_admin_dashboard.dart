@@ -4,6 +4,7 @@ import '../../models/audit_log_record.dart';
 import '../../models/user_profile_record.dart';
 import '../../services/role_service.dart';
 import '../../services/super_admin_service.dart';
+import '../../theme/admin_portal_theme.dart';
 import '../../theme/palette.dart';
 import '../../utils/time_utils.dart';
 import '../../widgets/role_dashboard_shell.dart';
@@ -30,24 +31,151 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
   Widget build(BuildContext context) {
     return RoleDashboardShell(
       role: AppRole.superAdmin,
-      subtitle: 'System Control Center',
+      subtitle: 'System Governance',
+      useAdminPortalStyle: true,
+      portalContextLabel: 'System Governance',
       navItems: const [
         RoleNavItem(icon: Icons.monitor_heart_rounded, label: 'Activity'),
         RoleNavItem(icon: Icons.build_circle_rounded, label: 'Maintenance'),
         RoleNavItem(icon: Icons.history_rounded, label: 'Audit Log'),
         RoleNavItem(icon: Icons.admin_panel_settings_rounded, label: 'Users'),
+        RoleNavItem(icon: Icons.security_rounded, label: 'Security'),
       ],
       pages: const [
         _ActivityTab(),
         _MaintenanceTab(),
         _AuditLogTab(),
         _UserRolesTab(),
+        _SecurityTab(),
       ],
     );
   }
 }
 
 // ── Activity ──────────────────────────────────────────────────────────
+
+class _SecurityTab extends StatelessWidget {
+  const _SecurityTab();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(24),
+      children: [
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 900),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Administrative Security',
+                  style: TextStyle(
+                    color: AdminPortalTheme.ink,
+                    fontSize: 25,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Privileged routes require the existing administrative MFA enrollment and challenge flow.',
+                  style: TextStyle(color: AdminPortalTheme.muted),
+                ),
+                const SizedBox(height: 20),
+                const _SecurityStatusCard(
+                  icon: Icons.verified_user_outlined,
+                  title: 'Administrative MFA',
+                  detail:
+                      'Required by the protected route and role services. Enrollment and challenge remain in the management sign-in flow.',
+                  status: 'Enforced by existing flow',
+                  available: true,
+                ),
+                const SizedBox(height: 12),
+                const _SecurityStatusCard(
+                  icon: Icons.lock_clock_outlined,
+                  title: 'MFA recovery review',
+                  detail:
+                      'Recovery request, verification, and approval RPCs exist, but this dashboard has no authorized request-list/read contract. Recovery cannot be reviewed here.',
+                  status: 'Unavailable in dashboard',
+                  available: false,
+                ),
+                const SizedBox(height: 12),
+                const _SecurityStatusCard(
+                  icon: Icons.no_encryption_outlined,
+                  title: 'Recovery execution',
+                  detail:
+                      'Approval is recorded as execution-disabled. No Auth factor removal or account recovery is performed by this application.',
+                  status: 'Disabled',
+                  available: false,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SecurityStatusCard extends StatelessWidget {
+  const _SecurityStatusCard({
+    required this.icon,
+    required this.title,
+    required this.detail,
+    required this.status,
+    required this.available,
+  });
+
+  final IconData icon;
+  final String title;
+  final String detail;
+  final String status;
+  final bool available;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = available ? const Color(0xFF26735B) : AdminPortalTheme.muted;
+    return Container(
+      key: Key(
+        'super_admin_security_${title.toLowerCase().replaceAll(' ', '_')}',
+      ),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AdminPortalTheme.border),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: AdminPortalTheme.blue),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  detail,
+                  style: const TextStyle(color: AdminPortalTheme.muted),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  status,
+                  style: TextStyle(color: color, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 class _ActivityTab extends StatefulWidget {
   const _ActivityTab();
@@ -61,6 +189,7 @@ class _ActivityTabState extends State<_ActivityTab> {
   List<AuditLogRecord> _activities = [];
   int _actionsToday = 0;
   bool _loading = true;
+  String? _error;
 
   @override
   void initState() {
@@ -69,7 +198,10 @@ class _ActivityTabState extends State<_ActivityTab> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final counts = await SuperAdminService.getUserStatsByRole();
       final activities = await SuperAdminService.getRecentActivity(limit: 15);
@@ -81,6 +213,8 @@ class _ActivityTabState extends State<_ActivityTab> {
           _actionsToday = today;
         });
       }
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Activity data is unavailable.');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -101,6 +235,7 @@ class _ActivityTabState extends State<_ActivityTab> {
     if (_loading) {
       return const Center(child: CircularProgressIndicator(color: _P.blue));
     }
+    if (_error != null) return _LoadFailure(message: _error!, onRetry: _load);
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -124,14 +259,16 @@ class _ActivityTabState extends State<_ActivityTab> {
                 ),
                 const SizedBox(height: 20),
                 GridView.count(
-                  crossAxisCount: MediaQuery.of(context).size.width > 600
+                  crossAxisCount: MediaQuery.sizeOf(context).width >= 1200
                       ? 4
                       : 2,
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   mainAxisSpacing: 10,
                   crossAxisSpacing: 10,
-                  childAspectRatio: 1.4,
+                  childAspectRatio: MediaQuery.sizeOf(context).width >= 1200
+                      ? 1.45
+                      : 1.0,
                   children: [
                     DashboardStatCard(
                       title: 'Tourists',
@@ -267,6 +404,7 @@ class _MaintenanceTabState extends State<_MaintenanceTab> {
   bool _maintenanceMode = false;
   bool _loading = true;
   bool _saving = false;
+  String? _error;
 
   @override
   void initState() {
@@ -275,12 +413,40 @@ class _MaintenanceTabState extends State<_MaintenanceTab> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final mode = await SuperAdminService.getMaintenanceMode();
       if (mounted) setState(() => _maintenanceMode = mode);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Maintenance status is unavailable.');
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _setMaintenanceMode(bool value) async {
+    final previous = _maintenanceMode;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await SuperAdminService.setMaintenanceMode(value);
+      if (mounted) setState(() => _maintenanceMode = value);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _maintenanceMode = previous;
+          _error = 'Could not save maintenance status.';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -288,6 +454,9 @@ class _MaintenanceTabState extends State<_MaintenanceTab> {
   Widget build(BuildContext context) {
     if (_loading) {
       return const Center(child: CircularProgressIndicator(color: _P.blue));
+    }
+    if (_error != null && !_maintenanceMode) {
+      return _LoadFailure(message: _error!, onRetry: _load);
     }
 
     return SingleChildScrollView(
@@ -298,6 +467,7 @@ class _MaintenanceTabState extends State<_MaintenanceTab> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (_error != null) _InlineError(message: _error!),
               const Text(
                 'Perform System Maintenance',
                 style: TextStyle(
@@ -321,26 +491,8 @@ class _MaintenanceTabState extends State<_MaintenanceTab> {
                     : Switch(
                         value: _maintenanceMode,
                         activeThumbColor: _P.blue,
-                        onChanged: (val) async {
-                          setState(() => _saving = true);
-                          await SuperAdminService.setMaintenanceMode(val);
-                          if (mounted) {
-                            setState(() {
-                              _maintenanceMode = val;
-                              _saving = false;
-                            });
-                          }
-                        },
+                        onChanged: _setMaintenanceMode,
                       ),
-              ),
-              const _MaintenanceCard(
-                icon: Icons.system_update_rounded,
-                title: 'App Version',
-                subtitle: 'SamalNav v1.0.0 — stored in system_settings table',
-                trailing: Icon(
-                  Icons.check_circle_rounded,
-                  color: Color(0xFF43A047),
-                ),
               ),
             ],
           ),
@@ -423,6 +575,7 @@ class _AuditLogTab extends StatefulWidget {
 class _AuditLogTabState extends State<_AuditLogTab> {
   List<AuditLogRecord> _logs = [];
   bool _loading = true;
+  String? _error;
 
   @override
   void initState() {
@@ -431,10 +584,15 @@ class _AuditLogTabState extends State<_AuditLogTab> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final logs = await SuperAdminService.getAuditLogs();
       if (mounted) setState(() => _logs = logs);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Audit log is unavailable.');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -456,6 +614,7 @@ class _AuditLogTabState extends State<_AuditLogTab> {
     if (_loading) {
       return const Center(child: CircularProgressIndicator(color: _P.blue));
     }
+    if (_error != null) return _LoadFailure(message: _error!, onRetry: _load);
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -560,6 +719,7 @@ class _UserRolesTab extends StatefulWidget {
 class _UserRolesTabState extends State<_UserRolesTab> {
   List<UserProfileRecord> _users = [];
   bool _loading = true;
+  String? _error;
 
   @override
   void initState() {
@@ -568,10 +728,15 @@ class _UserRolesTabState extends State<_UserRolesTab> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final users = await SuperAdminService.getAllUsers();
       if (mounted) setState(() => _users = users);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'User records are unavailable.');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -608,36 +773,26 @@ class _UserRolesTabState extends State<_UserRolesTab> {
     );
 
     if (!mounted || selected == null) return;
-    final reasonController = TextEditingController();
     final reason = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Record role-change reason'),
-        content: TextField(
-          controller: reasonController,
-          autofocus: true,
-          maxLines: 3,
-          decoration: const InputDecoration(labelText: 'Reason (required)'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final value = reasonController.text.trim();
-              if (value.isNotEmpty) Navigator.pop(ctx, value);
-            },
-            child: const Text('Continue'),
-          ),
-        ],
-      ),
+      builder: (ctx) => _RoleChangeReasonDialog(),
     );
-    reasonController.dispose();
     if (!mounted || reason == null || reason.trim().isEmpty) return;
-    await SuperAdminService.updateUserRole(user.id, selected, reason: reason);
-    _load();
+    try {
+      await SuperAdminService.updateUserRole(user.id, selected, reason: reason);
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Role change recorded.')));
+        await _load();
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Role change was not applied.')),
+        );
+      }
+    }
   }
 
   Color _roleColor(AppRole role) => switch (role) {
@@ -652,6 +807,7 @@ class _UserRolesTabState extends State<_UserRolesTab> {
     if (_loading) {
       return const Center(child: CircularProgressIndicator(color: _P.blue));
     }
+    if (_error != null) return _LoadFailure(message: _error!, onRetry: _load);
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -675,7 +831,7 @@ class _UserRolesTabState extends State<_UserRolesTab> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Tap edit to assign Tourist, Establishment Owner, Administrator, or Super Admin.',
+                  'Assign Tourist, Establishment Owner, or Tourism Administrator with a recorded reason. Super Administrator accounts are protected.',
                   style: TextStyle(color: _P.inkSoft, fontSize: 14),
                 ),
                 const SizedBox(height: 20),
@@ -743,12 +899,17 @@ class _UserRolesTabState extends State<_UserRolesTab> {
                             ),
                           ),
                           IconButton(
+                            tooltip: role == AppRole.superAdmin
+                                ? 'Super Administrator changes require controlled project-owner action'
+                                : 'Change role',
                             icon: const Icon(
                               Icons.edit_rounded,
                               color: _P.inkSoft,
                               size: 20,
                             ),
-                            onPressed: () => _changeRole(u),
+                            onPressed: role == AppRole.superAdmin
+                                ? null
+                                : () => _changeRole(u),
                           ),
                         ],
                       ),
@@ -781,6 +942,102 @@ class _EmptyBox extends StatelessWidget {
         textAlign: TextAlign.center,
         style: const TextStyle(color: _P.inkSoft),
       ),
+    );
+  }
+}
+
+class _RoleChangeReasonDialog extends StatefulWidget {
+  const _RoleChangeReasonDialog();
+
+  @override
+  State<_RoleChangeReasonDialog> createState() =>
+      _RoleChangeReasonDialogState();
+}
+
+class _RoleChangeReasonDialogState extends State<_RoleChangeReasonDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Record role-change reason'),
+      content: TextField(
+        key: const Key('super_admin_role_change_reason'),
+        controller: _controller,
+        autofocus: true,
+        maxLines: 3,
+        onChanged: (_) => setState(() {}),
+        decoration: const InputDecoration(labelText: 'Reason (required)'),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const Key('super_admin_role_change_continue'),
+          onPressed: _controller.text.trim().isEmpty
+              ? null
+              : () => Navigator.pop(context, _controller.text.trim()),
+          child: const Text('Continue'),
+        ),
+      ],
+    );
+  }
+}
+
+class _LoadFailure extends StatelessWidget {
+  const _LoadFailure({required this.message, required this.onRetry});
+
+  final String message;
+  final Future<void> Function() onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.cloud_off_outlined, color: AdminPortalTheme.muted),
+            const SizedBox(height: 10),
+            Text(message, textAlign: TextAlign.center),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Retry'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _InlineError extends StatelessWidget {
+  const _InlineError({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF4E5),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(message, style: const TextStyle(color: Color(0xFF8B4B00))),
     );
   }
 }

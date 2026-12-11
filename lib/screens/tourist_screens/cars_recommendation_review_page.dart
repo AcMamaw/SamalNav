@@ -14,6 +14,8 @@ import '../../services/open_weather_map_service.dart';
 import '../../services/establishment_directory_repository.dart';
 import '../../services/local_itinerary_draft_store.dart';
 import '../../services/cars_recommendation_provider.dart';
+import '../../theme/tourist_planning_theme.dart';
+import '../../widgets/planning_content_frame.dart';
 import 'system_generated_draft_review_page.dart';
 import 'pre_booked_reservations_page.dart';
 
@@ -152,6 +154,13 @@ class _CarsRecommendationReviewPageState
 
   @override
   Widget build(BuildContext context) {
+    return Theme(
+      data: TouristPlanningTheme.light,
+      child: Builder(builder: _buildPage),
+    );
+  }
+
+  Widget _buildPage(BuildContext context) {
     final selectableIds = widget.destinations
         .where(
           (item) =>
@@ -169,128 +178,132 @@ class _CarsRecommendationReviewPageState
     return Scaffold(
       appBar: AppBar(title: const Text('Review CARS recommendations')),
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-          children: [
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Context-Aware Recommendation System (CARS)',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    SizedBox(height: 8),
-                    Text(
-                      'Review the trip details and recommendations. Scores and '
-                      'data limitations below come from this CARS result; '
-                      'missing values are not filled or reweighted here. '
-                      'Evidence details are shown when the provider supplies '
-                      'them. The result does not retain a saved preference '
-                      'profile snapshot; confirm the intended preferences. '
-                      'Missing evidence is not scored or reweighted.',
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            _buildTripContext(),
-            if (widget.recommendationStatus !=
-                CarsRecommendationRunStatus.recommendationsAvailable)
-              Card(
-                key: const Key('cars_recommendation_run_status'),
-                child: ListTile(
-                  leading: const Icon(Icons.info_outline),
-                  title: Text(widget.recommendationStatus.summary),
-                ),
-              ),
-            Card(
-              child: ListTile(
-                key: const Key('manage_cars_prebooked'),
-                leading: const Icon(Icons.event_note),
-                title: const Text('Pre-Booked arrangements'),
-                subtitle: Text(
-                  _preBookedReservations.isEmpty
-                      ? 'Optional · none added'
-                      : '${_preBookedReservations.length} tourist-reported arrangement(s)',
-                ),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: _manageReservations,
-              ),
-            ),
-            for (final reservation in _preBookedReservations)
-              ListTile(
-                key: Key('cars_prebooked_${reservation.id}'),
-                leading: const Icon(Icons.event_note),
-                title: Text(reservation.nameSnapshot),
-                subtitle: Text(
-                  '${preBookedReservationTypeLabel(reservation)} · ${preBookedScheduleLabel(reservation)}\n'
-                  '${reservation.locationSnapshot ?? 'Location unresolved'}'
-                  '${reservation.latitude == null ? ' · coordinates unresolved; route feasibility unknown' : ''}'
-                  '${reservationSchedule.knownOverlaps.any((overlap) => overlap.firstReservationId == reservation.id || overlap.secondReservationId == reservation.id) ? ' · known schedule overlap' : ''}'
-                  '${reservationSchedule.unassessedReservationIds.contains(reservation.id) ? ' · full timing unknown' : ''}\n'
-                  '$reservationVerificationLabel',
-                ),
-                isThreeLine: true,
-              ),
-            const Padding(
-              padding: EdgeInsets.only(top: 16, bottom: 6),
-              child: Text(
-                'Recommendations',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-              ),
-            ),
-            if (widget.ranking.ranked.isEmpty)
+        child: PlanningContentFrame(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            children: [
               const Card(
-                child: ListTile(
-                  leading: Icon(Icons.info_outline),
-                  title: Text('No ranked recommendations are available.'),
-                  subtitle: Text(
-                    'Check the destination data and CARS scoring inputs before trying again.',
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Context-Aware Recommendation System (CARS)',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      SizedBox(height: 8),
+                      Text(
+                        'Review the trip details and recommendations. Scores and '
+                        'data limitations below come from this CARS result; '
+                        'missing values are not filled or reweighted here. '
+                        'Evidence details are shown when the provider supplies '
+                        'them. The result does not retain a saved preference '
+                        'profile snapshot; confirm the intended preferences. '
+                        'Missing evidence is not scored or reweighted.',
+                      ),
+                    ],
                   ),
                 ),
-              )
-            else
-              for (final result in widget.ranking.ranked)
-                _buildRecommendation(
-                  result,
-                  isSelectable: selectableIds.contains(result.destinationId),
+              ),
+              _buildTripContext(),
+              if (widget.recommendationStatus !=
+                  CarsRecommendationRunStatus.recommendationsAvailable)
+                Card(
+                  key: const Key('cars_recommendation_run_status'),
+                  child: ListTile(
+                    leading: const Icon(Icons.info_outline),
+                    title: Text(widget.recommendationStatus.summary),
+                  ),
                 ),
-            if (excluded.isNotEmpty) ...[
+              Card(
+                child: ListTile(
+                  key: const Key('manage_cars_prebooked'),
+                  leading: const Icon(Icons.event_note),
+                  title: const Text('Pre-Booked arrangements'),
+                  subtitle: Text(
+                    _preBookedReservations.isEmpty
+                        ? 'Optional · none added'
+                        : '${_preBookedReservations.length} tourist-reported arrangement(s)',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _manageReservations,
+                ),
+              ),
+              for (final reservation in _preBookedReservations)
+                ListTile(
+                  key: Key('cars_prebooked_${reservation.id}'),
+                  leading: const Icon(Icons.event_note),
+                  title: Text(reservation.nameSnapshot),
+                  subtitle: Text(
+                    '${preBookedReservationTypeLabel(reservation)} · ${preBookedScheduleLabel(reservation)}\n'
+                    '${reservation.locationSnapshot ?? 'Location unresolved'}'
+                    '${reservation.latitude == null ? ' · coordinates unresolved; route feasibility unknown' : ''}'
+                    '${reservationSchedule.knownOverlaps.any((overlap) => overlap.firstReservationId == reservation.id || overlap.secondReservationId == reservation.id) ? ' · known schedule overlap' : ''}'
+                    '${reservationSchedule.unassessedReservationIds.contains(reservation.id) ? ' · full timing unknown' : ''}\n'
+                    '$reservationVerificationLabel',
+                  ),
+                  isThreeLine: true,
+                ),
               const Padding(
-                padding: EdgeInsets.only(top: 18, bottom: 6),
+                padding: EdgeInsets.only(top: 16, bottom: 6),
                 child: Text(
-                  'Not recommended in this result',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  'Recommendations',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
                 ),
               ),
-              for (final result in excluded) _buildExcluded(result),
+              if (widget.ranking.ranked.isEmpty)
+                const Card(
+                  child: ListTile(
+                    leading: Icon(Icons.info_outline),
+                    title: Text('No ranked recommendations are available.'),
+                    subtitle: Text(
+                      'Check the destination data and CARS scoring inputs before trying again.',
+                    ),
+                  ),
+                )
+              else
+                for (final result in widget.ranking.ranked)
+                  _buildRecommendation(
+                    result,
+                    isSelectable: selectableIds.contains(result.destinationId),
+                  ),
+              if (excluded.isNotEmpty) ...[
+                const Padding(
+                  padding: EdgeInsets.only(top: 18, bottom: 6),
+                  child: Text(
+                    'Not recommended in this result',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                for (final result in excluded) _buildExcluded(result),
+              ],
+              if (_buildError != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    _buildError!,
+                    key: const Key('cars_draft_error'),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              const Padding(
+                padding: EdgeInsets.only(top: 12, bottom: 8),
+                child: Text(
+                  'Your selection creates an unoptimized itinerary draft. MO-GA '
+                  'will not run until you explicitly request optimization later.',
+                ),
+              ),
+              FilledButton.icon(
+                key: const Key('continue_cars_draft_review'),
+                onPressed: _canContinue ? _continueToDraftReview : null,
+                icon: const Icon(Icons.checklist),
+                label: const Text('Continue with selected destinations'),
+              ),
             ],
-            if (_buildError != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Text(
-                  _buildError!,
-                  key: const Key('cars_draft_error'),
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
-            const Padding(
-              padding: EdgeInsets.only(top: 12, bottom: 8),
-              child: Text(
-                'Your selection creates an unoptimized itinerary draft. MO-GA '
-                'will not run until you explicitly request optimization later.',
-              ),
-            ),
-            FilledButton.icon(
-              key: const Key('continue_cars_draft_review'),
-              onPressed: _canContinue ? _continueToDraftReview : null,
-              icon: const Icon(Icons.checklist),
-              label: const Text('Continue with selected destinations'),
-            ),
-          ],
+          ),
         ),
       ),
     );

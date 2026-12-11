@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'dart:async';
 import 'dart:ui';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -7,6 +8,8 @@ import '../../theme/palette.dart';
 import '../../state/app_state.dart';
 import '../../models/destination_record.dart';
 import '../../services/destination_service.dart';
+import '../../widgets/destination_photo.dart';
+import '../../utils/destination_photo_url.dart';
 
 typedef _P = AppPalette;
 
@@ -15,6 +18,7 @@ typedef _P = AppPalette;
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 
 class MapPlace {
+  final String destinationId;
   final String name;
   final String location;
   final double? rating;
@@ -23,9 +27,10 @@ class MapPlace {
   final List<Color> gradient;
   final bool isClosed;
   final bool isUnderMaintenance;
-  final String imageUrl;
+  final String? imageUrl;
 
   const MapPlace({
+    required this.destinationId,
     required this.name,
     required this.location,
     required this.rating,
@@ -65,6 +70,7 @@ class MapPlace {
         grad = [_P.blue, _P.navy];
     }
     return MapPlace(
+      destinationId: rec.id,
       name: rec.name,
       location: rec.location,
       rating: rec.availableRating,
@@ -73,7 +79,11 @@ class MapPlace {
       gradient: grad,
       isClosed: !rec.isActive,
       isUnderMaintenance: rec.isMaintenance,
-      imageUrl: rec.primaryImageUrl,
+      imageUrl: destinationPhotoUrl(
+        rec.imageUrl?.trim().isNotEmpty == true
+            ? rec.imageUrl!.trim()
+            : (rec.imageUrls.isNotEmpty ? rec.imageUrls.first : null),
+      ),
     );
   }
 }
@@ -114,7 +124,16 @@ const _categories = <Map<String, dynamic>>[
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 
 class MapPage extends StatefulWidget {
-  const MapPage({super.key});
+  const MapPage({
+    super.key,
+    this.destinationLoader,
+    this.locationLoader,
+    this.showMapTiles = true,
+  });
+
+  final Future<List<DestinationRecord>> Function()? destinationLoader;
+  final Future<LatLng?> Function()? locationLoader;
+  final bool showMapTiles;
 
   @override
   State<MapPage> createState() => _MapPageState();
@@ -129,6 +148,9 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
 
   List<MapPlace> _allPlaces = [];
   bool _isLoadingPlaces = true;
+  bool _placesLoadFailed = false;
+  bool _locationRequestPending = false;
+  String? _locationStatus;
 
   LatLng? _currentLocation;
   List<LatLng> _routePolyline = [];
@@ -147,7 +169,6 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
   void initState() {
     super.initState();
     _loadPlaces();
-    _initLocation();
     _checkActiveRoute();
 
     _markerDropController = AnimationController(
@@ -171,46 +192,107 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
 
   Future<void> _loadPlaces() async {
     try {
-      final records = await DestinationService.getAll();
+      final records =
+          await (widget.destinationLoader?.call() ??
+              DestinationService.getAll());
       if (mounted) {
         setState(() {
-          _allPlaces = records.map((r) => MapPlace.fromRecord(r)).toList();
+          _allPlaces = records
+              .where(
+                (record) =>
+                    record.source == DestinationRecordSource.database &&
+                    record.hasUsableCoordinates &&
+                    record.lat.isFinite &&
+                    record.lng.isFinite &&
+                    record.lat >= -90 &&
+                    record.lat <= 90 &&
+                    record.lng >= -180 &&
+                    record.lng <= 180,
+              )
+              .map(MapPlace.fromRecord)
+              .toList();
           _isLoadingPlaces = false;
+          _placesLoadFailed = false;
         });
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _isLoadingPlaces = false);
+        setState(() {
+          _isLoadingPlaces = false;
+          _placesLoadFailed = true;
+        });
       }
     }
   }
 
-  Future<void> _initLocation() async {
-    bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) return;
+  Future<void> _requestLocation() async {
+    if (_locationRequestPending) return;
+    setState(() {
+      _locationRequestPending = true;
+      _locationStatus = null;
+    });
+    try {
+      final location = widget.locationLoader != null
+          ? await widget.locationLoader!.call()
+          : await _getDeviceLocation();
+      if (!mounted) return;
+      if (location == null) {
+        setState(() => _locationStatus = 'Current location is unavailable.');
+        return;
+      }
+      setState(() {
+        _currentLocation = location;
+        _locationStatus = null;
+      });
+      _flyTo(location, zoom: 15.0);
+    } on TimeoutException {
+      if (mounted) {
+        setState(() => _locationStatus = 'Location request timed out.');
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _locationStatus =
+              'Location permission or service is unavailable.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _locationRequestPending = false);
+    }
+  }
 
-    LocationPermission permission = await Geolocator.checkPermission();
+  Future<LatLng?> _getDeviceLocation() async {
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      setState(() => _locationStatus = 'Device location is turned off.');
+      return null;
+    }
+    var permission = await Geolocator.checkPermission();
     if (permission == LocationPermission.denied) {
       permission = await Geolocator.requestPermission();
-      if (permission == LocationPermission.denied) return;
     }
-    if (permission == LocationPermission.deniedForever) return;
-
-    Position position = await Geolocator.getCurrentPosition();
-    if (mounted) {
-      setState(() {
-        _currentLocation = LatLng(position.latitude, position.longitude);
-      });
+    if (permission == LocationPermission.denied) {
+      setState(() => _locationStatus = 'Location permission was denied.');
+      return null;
     }
-
-    // Continuously listen to location updates
-    Geolocator.getPositionStream().listen((Position position) {
-      if (mounted) {
-        setState(() {
-          _currentLocation = LatLng(position.latitude, position.longitude);
-        });
-      }
-    });
+    if (permission == LocationPermission.deniedForever) {
+      setState(
+        () => _locationStatus =
+            'Location permission is blocked in device settings.',
+      );
+      return null;
+    }
+    final position = await Geolocator.getCurrentPosition(
+      timeLimit: const Duration(seconds: 12),
+    );
+    if (!position.latitude.isFinite ||
+        !position.longitude.isFinite ||
+        position.latitude < -90 ||
+        position.latitude > 90 ||
+        position.longitude < -180 ||
+        position.longitude > 180) {
+      return null;
+    }
+    return LatLng(position.latitude, position.longitude);
   }
 
   void _checkActiveRoute() {
@@ -374,25 +456,27 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
               ),
             ),
             children: [
-              if (_isSatelliteMode) ...[
-                TileLayer(
-                  urlTemplate:
-                      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-                  userAgentPackageName: 'com.samal.nav',
-                  maxZoom: 19,
-                ),
-                TileLayer(
-                  urlTemplate:
-                      'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
-                  userAgentPackageName: 'com.samal.nav',
-                  maxZoom: 19,
-                ),
-              ] else
-                TileLayer(
-                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                  userAgentPackageName: 'com.samal.nav',
-                  maxZoom: 19,
-                ),
+              if (widget.showMapTiles)
+                if (_isSatelliteMode) ...[
+                  TileLayer(
+                    urlTemplate:
+                        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+                    userAgentPackageName: 'com.samal.nav',
+                    maxZoom: 19,
+                  ),
+                  TileLayer(
+                    urlTemplate:
+                        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
+                    userAgentPackageName: 'com.samal.nav',
+                    maxZoom: 19,
+                  ),
+                ] else
+                  TileLayer(
+                    urlTemplate:
+                        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                    userAgentPackageName: 'com.samal.nav',
+                    maxZoom: 19,
+                  ),
 
               // Render each itinerary day separately so no artificial
               // inter-day connection is drawn.
@@ -641,7 +725,9 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
                               child: Text(
                                 _isLoadingPlaces
                                     ? 'Loading places in Samalâ€¦'
-                                    : 'No places in this category yet',
+                                    : _placesLoadFailed
+                                    ? 'Destination map data is unavailable.'
+                                    : 'No database destinations with usable coordinates for this filter.',
                                 style: const TextStyle(
                                   color: _P.inkSoft,
                                   fontSize: 14,
@@ -698,18 +784,29 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
           ),
 
           // â”€â”€ My Location FAB â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+          if (_locationStatus != null)
+            Positioned(
+              bottom: 225,
+              right: 18,
+              child: _GlassPanel(
+                borderRadius: 12,
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Text(
+                    _locationStatus!,
+                    style: const TextStyle(color: _P.deepNavy, fontSize: 12),
+                  ),
+                ),
+              ),
+            ),
           Positioned(
             bottom: 175,
             right: 18,
             child: _GlassFab(
-              icon: Icons.my_location_rounded,
-              onTap: () {
-                if (_currentLocation != null) {
-                  _flyTo(_currentLocation!, zoom: 15.0);
-                } else {
-                  _flyTo(const LatLng(7.085, 125.730), zoom: 12.0);
-                }
-              },
+              icon: _locationRequestPending
+                  ? Icons.hourglass_top_rounded
+                  : Icons.my_location_rounded,
+              onTap: _requestLocation,
             ),
           ),
 
@@ -912,14 +1009,16 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
       child: Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          image: DecorationImage(
-            image: NetworkImage(place.imageUrl),
-            fit: BoxFit.cover,
-            colorFilter: ColorFilter.mode(
-              Colors.black.withValues(alpha: 0.38),
-              BlendMode.srcOver,
-            ),
-          ),
+          image: place.imageUrl == null
+              ? null
+              : DecorationImage(
+                  image: DestinationPhoto.provider(place.imageUrl!),
+                  fit: BoxFit.cover,
+                  colorFilter: ColorFilter.mode(
+                    Colors.black.withValues(alpha: 0.38),
+                    BlendMode.srcOver,
+                  ),
+                ),
           borderRadius: BorderRadius.circular(22),
           boxShadow: [
             BoxShadow(
@@ -950,21 +1049,25 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(50),
-                      ),
-                      child: Text(
-                        place.category,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(50),
+                        ),
+                        child: Text(
+                          place.category,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
                     ),
@@ -1081,23 +1184,11 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
               children: [
                 ClipRRect(
                   borderRadius: BorderRadius.circular(16),
-                  child: Image.network(
+                  child: DestinationPhoto(
                     place.imageUrl,
                     width: 52,
                     height: 52,
                     fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => Container(
-                      width: 52,
-                      height: 52,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(colors: place.gradient),
-                      ),
-                      child: const Icon(
-                        Icons.location_on_rounded,
-                        color: Colors.white,
-                        size: 24,
-                      ),
-                    ),
                   ),
                 ),
                 const SizedBox(width: 14),

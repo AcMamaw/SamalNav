@@ -4,6 +4,44 @@ import 'package:samal_nav/models/destination_record.dart';
 import 'package:samal_nav/screens/tourist_screens/plan_page.dart';
 
 void main() {
+  testWidgets('trip setup and three planning entries fit target viewports', (
+    tester,
+  ) async {
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    tester.view.devicePixelRatio = 1;
+
+    for (final width in [360.0, 390.0, 768.0, 1280.0, 1440.0]) {
+      tester.view.physicalSize = Size(width, 900);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PlanPage(
+            key: ValueKey(width),
+            destinationLoader: () async => [
+              _destination(source: DestinationRecordSource.database),
+            ],
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Day Escape'), findsOneWidget, reason: 'width=$width');
+      expect(
+        find.byKey(const Key('open_circuit_based_planning')),
+        findsOneWidget,
+        reason: 'width=$width',
+      );
+      expect(
+        find.byKey(const Key('open_system_generated_planning')),
+        findsOneWidget,
+        reason: 'width=$width',
+      );
+      expect(tester.takeException(), isNull, reason: 'width=$width');
+    }
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('labels bundled fallback destinations as unverified samples', (
     tester,
   ) async {

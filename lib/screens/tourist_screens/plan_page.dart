@@ -11,6 +11,7 @@ import '../../services/destination_service.dart';
 import '../../services/local_itinerary_draft_store.dart';
 import '../../services/cars_recommendation_provider.dart';
 import '../../services/tourist_planning_profile_service.dart';
+import '../../theme/tourist_planning_theme.dart';
 import '../../services/establishment_directory_repository.dart';
 import '../../widgets/destination_review_section.dart';
 import 'system_generated_planning_page.dart';
@@ -1074,6 +1075,13 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
+    return Theme(
+      data: TouristPlanningTheme.light,
+      child: Builder(builder: _buildPage),
+    );
+  }
+
+  Widget _buildPage(BuildContext context) {
     _syncDayBuckets();
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -1083,7 +1091,7 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 600),
+              constraints: const BoxConstraints(maxWidth: 1040),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -1251,7 +1259,10 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              Wrap(
+                spacing: 10,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Container(
                     width: 6,
@@ -1265,7 +1276,6 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
                       borderRadius: BorderRadius.circular(4),
                     ),
                   ),
-                  const SizedBox(width: 10),
                   const Text(
                     'Route Planner',
                     style: TextStyle(
@@ -1282,7 +1292,7 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
               const Padding(
                 padding: EdgeInsets.only(left: 16),
                 child: Text(
-                  'Plotted stop-by-stop by the MOGA engine for the fewest backtracks.',
+                  'Build a trip from your settings, choose destinations, and review a qualified schedule proposal.',
                   style: TextStyle(
                     color: _P.inkSoft,
                     fontSize: 13.5,
@@ -1303,28 +1313,42 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
   // ═══════════════════════════════════════════════════════════════
 
   Widget _buildModeSelector() {
-    return Row(
-      children: [
-        Expanded(
-          child: _modeCard(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cards = [
+          _modeCard(
             icon: Icons.wb_sunny_rounded,
             title: 'Day Escape',
             subtitle: 'Choose destinations for one day',
             isSelected: _isDayTour,
             onTap: () => setState(() => _isDayTour = true),
           ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: _modeCard(
+          _modeCard(
             icon: Icons.calendar_month_rounded,
             title: 'Itinerary Escape',
             subtitle: 'Multiple Destinations',
             isSelected: !_isDayTour,
             onTap: () => setState(() => _isDayTour = false),
           ),
-        ),
-      ],
+        ];
+        if (constraints.maxWidth < 600) {
+          return Column(
+            children: [
+              for (var index = 0; index < cards.length; index++) ...[
+                if (index > 0) const SizedBox(height: 12),
+                SizedBox(width: double.infinity, child: cards[index]),
+              ],
+            ],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: cards[0]),
+            const SizedBox(width: 12),
+            Expanded(child: cards[1]),
+          ],
+        );
+      },
     );
   }
 
@@ -1817,10 +1841,9 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
       key: const ValueKey('dayEscape'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const Text(
+        LayoutBuilder(
+          builder: (context, constraints) {
+            const title = Text(
               'Select destination',
               style: TextStyle(
                 color: _P.deepNavy,
@@ -1828,9 +1851,22 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
                 fontWeight: FontWeight.w800,
                 letterSpacing: -0.3,
               ),
-            ),
-            _selectedCountBadge(_selectedDestinations.length),
-          ],
+            );
+            final badge = _selectedCountBadge(_selectedDestinations.length);
+            if (constraints.maxWidth < 380) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  title,
+                  Align(alignment: Alignment.centerRight, child: badge),
+                ],
+              );
+            }
+            return Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [title, badge],
+            );
+          },
         ),
         const SizedBox(height: 14),
         if (_dayPickerExpanded) ...[
@@ -2751,13 +2787,16 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
               size: 20,
             ),
             const SizedBox(width: 10),
-            Text(
-              'Review manual draft',
-              style: TextStyle(
-                color: hasSelection ? Colors.white : _P.inkSoft,
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.1,
+            Flexible(
+              child: Text(
+                'Review manual draft',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: hasSelection ? Colors.white : _P.inkSoft,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.1,
+                ),
               ),
             ),
           ],
