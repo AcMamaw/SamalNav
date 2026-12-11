@@ -284,6 +284,17 @@ class QualifiedMogaWorkflowService {
     return result;
   }
 
+  /// Returns the exact prepared evidence used for this unchanged draft.
+  /// The assessment is cached only after successful preparation/optimization;
+  /// a different draft revision cannot read it as current evidence.
+  PreparedQualifiedMogaAssessment? preparedAssessmentFor(ItineraryDraft draft) {
+    final cached = _preparedByDraftId[draft.id];
+    if (cached == null || cached.draftUpdatedAt != draft.updatedAt) {
+      return null;
+    }
+    return cached.assessment;
+  }
+
   static void _validateAssessmentIdentity(
     ItineraryDraft draft,
     PreparedMogaOptimizationInput input,
