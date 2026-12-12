@@ -316,6 +316,8 @@ class DshRecoveryProposal {
     required this.accountId,
     required this.itineraryId,
     required this.sourceRevision,
+    required this.proposedDraft,
+    required this.optimizationResult,
     required Iterable<String> disruptionVersionKeys,
     required Iterable<String> evidenceFingerprints,
     required Iterable<DshEvidenceProvenance> evidenceProvenance,
@@ -377,6 +379,11 @@ class DshRecoveryProposal {
   final String accountId;
   final String itineraryId;
   final String sourceRevision;
+
+  /// Exact draft and result produced for this reviewed proposal. Approval
+  /// persists these values; it never runs MO-GA again.
+  final ItineraryDraft proposedDraft;
+  final QualifiedMogaOptimizationResult optimizationResult;
   final List<String> disruptionVersionKeys;
   final List<String> evidenceFingerprints;
   final List<DshEvidenceProvenance> evidenceProvenance;
@@ -1131,6 +1138,22 @@ class DshRecoveryOrchestrator {
       accountId: request.context.accountId,
       itineraryId: request.context.itineraryId,
       sourceRevision: request.context.revision,
+      proposedDraft: ItineraryDraft(
+        id: optimizationPlan.optimizationDraft.id,
+        method: optimizationPlan.optimizationDraft.method,
+        stage: DraftStage.itineraryReview,
+        createdAt: optimizationPlan.optimizationDraft.createdAt,
+        updatedAt: optimizationPlan.optimizationDraft.updatedAt,
+        trip: optimizationPlan.optimizationDraft.trip,
+        stops: optimizationPlan.optimizationDraft.stops,
+        selectedCircuits: optimizationPlan.optimizationDraft.selectedCircuits,
+        preBookedReservations:
+            optimizationPlan.optimizationDraft.preBookedReservations,
+        completedStops: optimizationPlan.optimizationDraft.completedStops,
+        carsRunReference: optimizationPlan.optimizationDraft.carsRunReference,
+        optimizationResult: optimization,
+      ),
+      optimizationResult: optimization,
       disruptionVersionKeys: assessments.map(
         (item) => item.identity.versionKey,
       ),
@@ -1417,15 +1440,43 @@ class DshRecoveryOrchestrator {
         ),
       );
 
-  DshRecoveryTotals _originalTotals(Map<String, Object?> snapshot) =>
-      DshRecoveryTotals(
-        distanceKm: _number(snapshot['totalDistanceKm']),
-        travelMinutes: _number(snapshot['totalTravelMinutes']),
-        visitMinutes: _number(snapshot['totalVisitMinutes']),
-        waitingMinutes: _number(snapshot['totalWaitingMinutes']),
-        mandatoryCost: _number(snapshot['qualifiedMandatoryCostTotal']),
-        currency: snapshot['mandatoryCostCurrency'] as String?,
-      );
+  DshRecoveryTotals _originalTotals(Map<String, Object?> snapshot) {
+    final rawObjectives = snapshot['objectives'];
+    final objectives = rawObjectives is Map
+        ? Map<String, Object?>.from(
+            rawObjectives.map((key, value) => MapEntry(key.toString(), value)),
+          )
+        : const <String, Object?>{};
+
+    double? sumDayValue(String key) {
+      final rawDays = snapshot['days'];
+      if (rawDays is! List || rawDays.isEmpty) return null;
+      final values = <double>[];
+      for (final rawDay in rawDays) {
+        if (rawDay is! Map) return null;
+        final value = rawDay[key];
+        if (value is! num || !value.isFinite) return null;
+        values.add(value.toDouble());
+      }
+      return values.fold<double>(0, (sum, value) => sum + value);
+    }
+
+    return DshRecoveryTotals(
+      distanceKm:
+          _number(objectives['totalDistanceKm']) ??
+          _number(snapshot['totalDistanceKm']),
+      travelMinutes:
+          _number(objectives['totalTravelMinutes']) ??
+          _number(snapshot['totalTravelMinutes']),
+      visitMinutes:
+          _number(snapshot['totalVisitMinutes']) ?? sumDayValue('visitMinutes'),
+      waitingMinutes:
+          _number(snapshot['totalWaitingMinutes']) ??
+          sumDayValue('requiredWaitingMinutes'),
+      mandatoryCost: _number(snapshot['qualifiedMandatoryCostTotal']),
+      currency: snapshot['mandatoryCostCurrency'] as String?,
+    );
+  }
 
   DshRecoverySignalAssessment _signalResult(
     DshRecoverySignal signal,

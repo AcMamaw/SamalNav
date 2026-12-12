@@ -3,7 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../algorithms/qualified_moga_workflow_service.dart';
+import '../../algorithms/dynamic_self_healing_disruption_evidence.dart';
+import '../../algorithms/dynamic_self_healing_assessments.dart';
+import '../../algorithms/dynamic_self_healing_recovery_orchestrator.dart';
+import '../../algorithms/qualified_moga_optimizer.dart';
 import '../../models/itinerary_draft.dart';
+import '../../models/dsh_local_notification.dart';
 import '../../models/pre_booked_reservation.dart';
 import '../../services/local_itinerary_draft_store.dart';
 import '../../services/tourist_account_lifecycle.dart';
@@ -18,6 +23,17 @@ class LocalAcceptedItineraryReviewPage extends StatefulWidget {
   final QualifiedMogaWorkflowService? qualifiedWorkflow;
   final LocalItineraryDraftRepository? localDraftStore;
   final TouristAccountLifecycle? accountLifecycle;
+  final DshRecoveryOrchestrator? dshRecoveryOrchestrator;
+  final DshRecoveryOptimizationPlanFactory? dshRecoveryOptimizationPlanFactory;
+  final Future<bool> Function(
+    DshRecoveryProposal proposal,
+    DshAcceptedItineraryContext currentContext,
+  )?
+  revalidateDshProposal;
+  final Future<DshRecoveryResult?> Function(
+    DshAcceptedItineraryContext context,
+  )?
+  reassessWeather;
 
   const LocalAcceptedItineraryReviewPage({
     super.key,
@@ -25,6 +41,10 @@ class LocalAcceptedItineraryReviewPage extends StatefulWidget {
     this.qualifiedWorkflow,
     this.localDraftStore,
     this.accountLifecycle,
+    this.dshRecoveryOrchestrator,
+    this.dshRecoveryOptimizationPlanFactory,
+    this.revalidateDshProposal,
+    this.reassessWeather,
   });
 
   @override
@@ -33,10 +53,15 @@ class LocalAcceptedItineraryReviewPage extends StatefulWidget {
 }
 
 class _LocalAcceptedItineraryReviewPageState
-    extends State<LocalAcceptedItineraryReviewPage> {
+    extends State<LocalAcceptedItineraryReviewPage>
+    with WidgetsBindingObserver {
   late LocalAcceptedItineraryRecord _record;
   final TextEditingController _startedController = TextEditingController();
   final TextEditingController _completedController = TextEditingController();
+  final TextEditingController _dshActualElapsedController =
+      TextEditingController();
+  final TextEditingController _dshRemainingTravelController =
+      TextEditingController();
   bool _isPreparingReassessment = false;
   TouristAccountLifecycle? _accountLifecycle;
   StreamSubscription<void>? _accountSubscription;
@@ -44,12 +69,17 @@ class _LocalAcceptedItineraryReviewPageState
   int _accountGeneration = 0;
   int _operationGeneration = 0;
   bool _accountContextValid = true;
+  DshRecoveryResult? _dshResult;
+  DshRecoveryProposal? _pendingDshProposal;
+  bool _dshBusy = false;
+  final Set<String> _confirmedDshAuthorizations = {};
 
   LocalAcceptedItineraryRecord get record => _record;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _record = widget.record;
     _accountLifecycle =
         widget.accountLifecycle ?? TouristAccountLifecycle.trySupabase();
@@ -70,10 +100,23 @@ class _LocalAcceptedItineraryReviewPageState
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _startedController.dispose();
     _completedController.dispose();
+    _dshActualElapsedController.dispose();
+    _dshRemainingTravelController.dispose();
     _accountSubscription?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        widget.reassessWeather != null &&
+        !_dshBusy &&
+        _isAccountCurrent()) {
+      unawaited(_reassessWeather());
+    }
   }
 
   bool _isAccountCurrent() {
@@ -98,6 +141,20 @@ class _LocalAcceptedItineraryReviewPageState
       _isAccountCurrent() &&
       record.id == acceptedRecordId &&
       record.revision == acceptedRevision;
+
+  DshRecoveryOrchestrator _orchestratorFor(
+    LocalItineraryDraftRepository store,
+  ) =>
+      widget.dshRecoveryOrchestrator ??
+      DshRecoveryOrchestrator(
+        currentStateReader: _ReviewPageDshStateReader(
+          store: store,
+          itineraryId: record.draft.id,
+          activeAccountId: () => _accountLifecycle?.accountId ?? store.ownerId,
+        ),
+        qualifiedMogaWorkflow: widget.qualifiedWorkflow,
+        optimizationPlanFactory: widget.dshRecoveryOptimizationPlanFactory,
+      );
 
   void _handleAccountLifecycleChange() {
     _accountGeneration++;
@@ -225,6 +282,10 @@ class _LocalAcceptedItineraryReviewPageState
                     ),
                   ],
                 ),
+              _dshEntryControls(),
+              if (_pendingDshProposal != null)
+                _dshProposalReview(_pendingDshProposal!),
+              if (_dshResult != null) _dshAssessmentSummary(_dshResult!),
               for (final reservation in record.draft.preBookedReservations)
                 ListTile(
                   title: Text(reservation.nameSnapshot),
@@ -328,6 +389,967 @@ class _LocalAcceptedItineraryReviewPageState
       ),
     );
   }
+
+  Widget _dshEntryControls() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Report or reassess a disruption'),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              key: const Key('report_travel_delay'),
+              onPressed: _dshBusy ? null : _reportTravelDelay,
+              icon: const Icon(Icons.schedule),
+              label: const Text('Report travel delay'),
+            ),
+            OutlinedButton.icon(
+              key: const Key('reassess_weather'),
+              onPressed: widget.reassessWeather == null || _dshBusy
+                  ? null
+                  : _reassessWeather,
+              icon: const Icon(Icons.cloud_outlined),
+              label: Text(
+                widget.reassessWeather == null
+                    ? 'Weather reassessment unavailable: no qualified policy/provider'
+                    : 'Reassess weather',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Map<String, dynamic>> _qualifiedRouteLegs() {
+    final candidate = _map(record.qualifiedResult['selectedCandidate']);
+    return [
+      for (final day in _list(candidate['days']))
+        for (final leg in _list(day['routeLegs']))
+          if (leg['status'] == 'qualified' &&
+              leg['identity'] is String &&
+              leg['from'] is String &&
+              leg['to'] is String &&
+              leg['durationMinutes'] is num &&
+              (leg['durationMinutes'] as num).isFinite &&
+              (leg['durationMinutes'] as num) >= 0)
+            leg,
+    ];
+  }
+
+  Future<void> _reportTravelDelay() async {
+    final routeLegs = _qualifiedRouteLegs();
+    if (routeLegs.isEmpty || !_isAccountCurrent()) {
+      _showMessage(
+        'A qualified directed route segment and active account are required to report a delay.',
+      );
+      return;
+    }
+    _dshActualElapsedController.clear();
+    _dshRemainingTravelController.clear();
+    String? selectedIdentity = routeLegs.first['identity'] as String;
+    bool remainingExcludesStopsAndWaits = false;
+    final input = await showDialog<Map<String, Object?>>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, updateDialog) => AlertDialog(
+          title: const Text('Report travel delay'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'This report is tourist-provided and is not GPS-verified. Use one timing reference for actual and planned elapsed travel.',
+                ),
+                DropdownButtonFormField<String>(
+                  key: const Key('dsh_delay_segment'),
+                  initialValue: selectedIdentity,
+                  items: [
+                    for (final leg in routeLegs)
+                      DropdownMenuItem(
+                        value: leg['identity'] as String,
+                        child: Text('${leg['from']} → ${leg['to']}'),
+                      ),
+                  ],
+                  onChanged: (value) =>
+                      updateDialog(() => selectedIdentity = value),
+                  decoration: const InputDecoration(labelText: 'Route segment'),
+                ),
+                TextField(
+                  key: const Key('dsh_actual_elapsed_minutes'),
+                  controller: _dshActualElapsedController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Tourist-reported actual elapsed minutes',
+                  ),
+                ),
+                TextField(
+                  key: const Key('dsh_remaining_travel_minutes'),
+                  controller: _dshRemainingTravelController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Remaining planned travel minutes',
+                  ),
+                ),
+                CheckboxListTile(
+                  key: const Key('dsh_remaining_basis_confirmed'),
+                  contentPadding: EdgeInsets.zero,
+                  value: remainingExcludesStopsAndWaits,
+                  onChanged: (value) => updateDialog(
+                    () => remainingExcludesStopsAndWaits = value ?? false,
+                  ),
+                  title: const Text(
+                    'Remaining value excludes visits and waiting',
+                  ),
+                ),
+                const Text(
+                  'Planned elapsed time comes from the accepted qualified route. The remaining-time value is entered explicitly; it is not inferred from the trip duration.',
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const Key('submit_tourist_delay'),
+              onPressed: () => Navigator.pop(dialogContext, {
+                'segment': selectedIdentity,
+                'actual': _dshActualElapsedController.text.trim(),
+                'remaining': _dshRemainingTravelController.text.trim(),
+                'excludes': remainingExcludesStopsAndWaits,
+              }),
+              child: const Text('Assess report'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (input == null || !_isAccountCurrent()) return;
+    final actualMinutes = double.tryParse(input['actual']! as String);
+    final remainingMinutes = double.tryParse(input['remaining']! as String);
+    final segmentId = input['segment'] as String?;
+    Map<String, dynamic>? leg;
+    for (final item in routeLegs) {
+      if (item['identity'] == segmentId) {
+        leg = item;
+        break;
+      }
+    }
+    if (leg == null ||
+        actualMinutes == null ||
+        remainingMinutes == null ||
+        !actualMinutes.isFinite ||
+        !remainingMinutes.isFinite ||
+        actualMinutes < 0 ||
+        remainingMinutes < 0) {
+      _showMessage('Enter finite, nonnegative travel times.');
+      return;
+    }
+    final accountId = _boundAccountId;
+    if (accountId == null || accountId.trim().isEmpty) {
+      _showMessage('An authenticated tourist account is required.');
+      return;
+    }
+    final store =
+        widget.localDraftStore ?? await LocalItineraryDraftStore.open();
+    if (!_isAccountCurrent() || store.ownerId != accountId) {
+      _showMessage('The active local itinerary account changed.');
+      return;
+    }
+    final reportedAt = DateTime.now().toUtc();
+    final disruptionId = 'delay:${leg['identity']}';
+    final priorVersions = <int>[
+      ...record.recoveryHistory
+          .where((event) => event['disruptionId'] == disruptionId)
+          .map((event) => event['version'])
+          .whereType<int>(),
+      ...store
+          .readDshNotifications()
+          .where((item) => item.disruptionId == disruptionId)
+          .map((item) => item.disruptionVersion),
+    ];
+    final version = priorVersions.isEmpty
+        ? 1
+        : priorVersions.reduce((a, b) => a > b ? a : b) + 1;
+    final timingReference = 'accepted-route:${leg['identity']}';
+    final identity = DshDisruptionIdentity(
+      kind: DshDisruptionKind.touristReportedDelay,
+      disruptionId: disruptionId,
+      version: version,
+      accountId: accountId,
+      itineraryId: record.draft.id,
+      itineraryRevision: record.revision,
+      source: 'Tourist-reported; not externally verified',
+      sourceReference: timingReference,
+      payloadFingerprint:
+          '$actualMinutes|${leg['durationMinutes']}|$remainingMinutes',
+      reportedAt: reportedAt,
+      observedAt: reportedAt,
+    );
+    final recoveryContext = DshAcceptedItineraryContext(
+      accountId: accountId,
+      record: record,
+    );
+    final delayEvidence = DshDelayEvidence(
+      identity: identity,
+      affectedStopId: segmentId!,
+      fromEndpointIdentity: leg['from'] as String,
+      toEndpointIdentity: leg['to'] as String,
+      actualReferencePoint: timingReference,
+      plannedReferencePoint: timingReference,
+      remainingReferencePoint: timingReference,
+      remainingBasisExcludesStopsAndWaits: input['excludes'] == true,
+      actualElapsed: Duration(microseconds: (actualMinutes * 60000000).round()),
+      plannedElapsed: Duration(
+        microseconds: (((leg['durationMinutes'] as num).toDouble()) * 60000000)
+            .round(),
+      ),
+      remainingPlannedTravel: Duration(
+        microseconds: (remainingMinutes * 60000000).round(),
+      ),
+      timingSource: 'Tourist-entered timing report',
+      timingReference: timingReference,
+    );
+    final assessment = delayEvidence.assess(context: recoveryContext);
+    final impact = const DshAcceptedItineraryImpactAssessor().assess(
+      context: recoveryContext,
+      identity: identity,
+      affectedStopOrSegmentId: segmentId,
+      targetQualificationComplete: true,
+    );
+    final signal = DshRecoverySignal(
+      identity: identity,
+      impact: impact,
+      evidenceFingerprints: [identity.fingerprint],
+      delayAssessment: assessment,
+      affectedSegmentIds: [segmentId],
+    );
+    if (!_isAccountCurrent() || store.ownerId != accountId) {
+      _showMessage('The active local itinerary account changed.');
+      return;
+    }
+    final orchestrator = _orchestratorFor(store);
+    setState(() => _dshBusy = true);
+    try {
+      final requestId =
+          'tourist-delay:$version:${reportedAt.microsecondsSinceEpoch}';
+      final result = await orchestrator.assess(
+        DshRecoveryRequest(
+          requestId: requestId,
+          context: recoveryContext,
+          signals: [signal],
+        ),
+      );
+      if (!_isAccountCurrent() || !mounted) return;
+      setState(() {
+        _dshResult = result;
+        _pendingDshProposal = result.proposal;
+        _confirmedDshAuthorizations.clear();
+      });
+      await _recordDshResultNotifications(result);
+      if (result.proposal == null) {
+        await _persistDshDecision(
+          proposalId: 'dsh-assessment:${identity.versionKey}',
+          status: 'advisory',
+          identity: identity,
+          findings: result.assessments.map((item) => item.reason).toList(),
+          extra: {
+            'score': assessment.disruptionScore,
+            'band': assessment.band?.name,
+            'evidenceProvenance': assessment.provenance
+                .map(_provenanceJson)
+                .toList(),
+          },
+        );
+      }
+    } on Object catch (error) {
+      if (mounted && _isAccountCurrent()) {
+        _showMessage('Recovery assessment failed: $error');
+      }
+    } finally {
+      if (mounted) setState(() => _dshBusy = false);
+    }
+  }
+
+  Future<void> _reassessWeather() async {
+    final callback = widget.reassessWeather;
+    final accountId = _boundAccountId;
+    if (callback == null || accountId == null || !_isAccountCurrent()) return;
+    final context = DshAcceptedItineraryContext(
+      accountId: accountId,
+      record: record,
+    );
+    setState(() => _dshBusy = true);
+    final expectedRevision = record.revision;
+    final expectedItineraryId = record.draft.id;
+    try {
+      final result = await callback(context);
+      if (!mounted ||
+          !_isAccountCurrent() ||
+          record.revision != expectedRevision ||
+          record.draft.id != expectedItineraryId) {
+        return;
+      }
+      if (result == null) {
+        _showMessage(
+          'Weather reassessment returned no current qualified result.',
+        );
+        return;
+      }
+      final qualified =
+          result.assessments.isNotEmpty &&
+          result.assessments.every(
+            (assessment) =>
+                assessment.identity.isValid &&
+                assessment.identity.kind ==
+                    DshDisruptionKind.qualifiedWeather &&
+                DshAcceptedItineraryContext(
+                  accountId: accountId,
+                  record: record,
+                ).matches(assessment.identity) &&
+                assessment.evidenceProvenance.isNotEmpty,
+          );
+      if (!qualified) {
+        _showMessage(
+          result.diagnostics.isEmpty
+              ? 'Weather reassessment returned no qualified, current evidence.'
+              : 'Weather reassessment unavailable: ${result.diagnostics.join(' ')}',
+        );
+        return;
+      }
+      setState(() {
+        _dshResult = result;
+        _pendingDshProposal = result.proposal;
+        _confirmedDshAuthorizations.clear();
+      });
+      await _recordDshResultNotifications(result);
+      if (result.proposal == null) {
+        _showMessage(result.diagnostics.join(' '));
+      }
+    } on Object catch (error) {
+      if (mounted && _isAccountCurrent()) {
+        _showMessage('Weather evidence is unavailable: $error');
+      }
+    } finally {
+      if (mounted) setState(() => _dshBusy = false);
+    }
+  }
+
+  Widget _dshAssessmentSummary(DshRecoveryResult result) => Card(
+    key: const Key('dsh_assessment_result'),
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Recovery assessment: ${result.status.name}'),
+          for (final item in result.assessments)
+            Text(
+              '${item.action.name}: ${item.reason}'
+              '${item.reportedDelay == null ? '' : ' · reported delay ${item.reportedDelay!.inMinutes} min'}',
+            ),
+          for (final item in result.assessments)
+            for (final evidence in item.evidenceProvenance)
+              Text('Evidence: ${evidence.source} · ${evidence.reference}'),
+          for (final item in result.diagnostics) Text(item),
+          if (result.proposal == null &&
+              result.unavailableCapabilities.isNotEmpty)
+            Text('Unavailable: ${result.unavailableCapabilities.join(', ')}'),
+        ],
+      ),
+    ),
+  );
+
+  Widget _dshProposalReview(DshRecoveryProposal proposal) {
+    final mayApprove =
+        proposal.eligibleForLaterApproval &&
+        proposal.feasibility == MogaFeasibility.feasible &&
+        proposal.missingEvidence.isEmpty &&
+        proposal.protectedConflictIds.isEmpty &&
+        widget.revalidateDshProposal != null &&
+        proposal.requiredTouristAuthorizations.every(
+          _confirmedDshAuthorizations.contains,
+        );
+    return Card(
+      key: const Key('dsh_recovery_proposal_review'),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Review proposed recovery'),
+            Text('Proposal: ${proposal.proposalId}'),
+            Text('Source accepted revision: ${proposal.sourceRevision}'),
+            Text('Feasibility: ${proposal.feasibility.name}'),
+            Text('Affected days: ${proposal.affectedDays.join(', ')}'),
+            Text('Affected stops: ${proposal.affectedStopIds.join(', ')}'),
+            Text(
+              'Disruption versions: ${proposal.disruptionVersionKeys.join(', ')}',
+            ),
+            for (final evidence in proposal.evidenceProvenance)
+              Text(
+                'Evidence: ${evidence.source} · ${evidence.reference} · ${evidence.observedAt?.toLocal() ?? 'time unavailable'}',
+              ),
+            for (final reason in proposal.reasons) Text('Reason: $reason'),
+            for (final change in proposal.proposedChanges)
+              Text('Change: $change'),
+            Text(
+              'Original travel: ${_number(proposal.originalTotals.travelMinutes, 'min')}',
+            ),
+            Text(
+              'Proposed travel: ${_number(proposal.proposedTotals.travelMinutes, 'min')}',
+            ),
+            Text(
+              'Original distance: ${_number(proposal.originalTotals.distanceKm, 'km')}',
+            ),
+            Text(
+              'Proposed distance: ${_number(proposal.proposedTotals.distanceKm, 'km')}',
+            ),
+            Text(
+              'Original stay: ${_number(proposal.originalTotals.visitMinutes, 'min')}',
+            ),
+            Text(
+              'Proposed stay: ${_number(proposal.proposedTotals.visitMinutes, 'min')}',
+            ),
+            Text(
+              'Original waiting: ${_number(proposal.originalTotals.waitingMinutes, 'min')}',
+            ),
+            Text(
+              'Proposed waiting: ${_number(proposal.proposedTotals.waitingMinutes, 'min')}',
+            ),
+            Text(
+              'Original cost: ${_number(proposal.originalTotals.mandatoryCost, proposal.originalTotals.currency ?? '')}',
+            ),
+            Text(
+              'Proposed cost: ${_number(proposal.proposedTotals.mandatoryCost, proposal.proposedTotals.currency ?? '')}',
+            ),
+            Text(
+              'Protected commitments: ${proposal.protectedArrangementIds.join(', ')}',
+            ),
+            for (final reservation in proposal.protectedCommitments)
+              Text(
+                'Protected externally booked item: ${reservation.nameSnapshot} · ${reservation.type.name} · unchanged by this proposal',
+              ),
+            if (proposal.protectedConflictIds.isNotEmpty)
+              Text('Conflicts: ${proposal.protectedConflictIds.join(', ')}'),
+            for (final day in _list(proposal.originalSchedule['days']))
+              Text(
+                'Original Day ${day['dayNumber']}: ${_list(day['stops']).map((stop) => stop['destinationId']).join(', ')}',
+              ),
+            for (final day in proposal.proposedSchedule)
+              Text(
+                'Proposed Day ${day.dayNumber}: ${day.destinationIds.join(', ')}',
+              ),
+            for (final missing in proposal.missingEvidence)
+              Text('Missing evidence: $missing'),
+            for (final authorization in proposal.requiredTouristAuthorizations)
+              CheckboxListTile(
+                key: Key('dsh_authorize_${authorization.hashCode}'),
+                contentPadding: EdgeInsets.zero,
+                value: _confirmedDshAuthorizations.contains(authorization),
+                onChanged: (value) => setState(() {
+                  if (value == true) {
+                    _confirmedDshAuthorizations.add(authorization);
+                  } else {
+                    _confirmedDshAuthorizations.remove(authorization);
+                  }
+                }),
+                title: Text(authorization),
+              ),
+            if (widget.revalidateDshProposal == null)
+              const Text(
+                'Approval unavailable: no current-evidence revalidator is configured.',
+              ),
+            Row(
+              children: [
+                FilledButton(
+                  key: const Key('approve_dsh_recovery'),
+                  onPressed: mayApprove && !_dshBusy
+                      ? () => _decideDsh(proposal, approve: true)
+                      : null,
+                  child: const Text('Approve proposed changes'),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  key: const Key('reject_dsh_recovery'),
+                  onPressed: _dshBusy
+                      ? null
+                      : () => _decideDsh(proposal, approve: false),
+                  child: const Text('Reject proposal'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _decideDsh(
+    DshRecoveryProposal proposal, {
+    required bool approve,
+  }) async {
+    final store =
+        widget.localDraftStore ?? await LocalItineraryDraftStore.open();
+    final accountId = _boundAccountId;
+    if (accountId == null || !_isAccountCurrent()) {
+      _showMessage('Local approval storage or account context is unavailable.');
+      return;
+    }
+    final orchestrator = _orchestratorFor(store);
+    setState(() => _dshBusy = true);
+    final generation = _accountGeneration;
+    final operation = ++_operationGeneration;
+    final sourceRecordId = record.id;
+    try {
+      final currentContext = await orchestrator.currentStateReader
+          .readCurrentAcceptedContext();
+      if (generation != _accountGeneration ||
+          !_isOperationCurrent(
+            operation: operation,
+            accountGeneration: generation,
+            acceptedRecordId: sourceRecordId,
+            acceptedRevision: proposal.sourceRevision,
+          ) ||
+          currentContext == null ||
+          currentContext.accountId != accountId ||
+          currentContext.itineraryId != proposal.itineraryId ||
+          currentContext.revision != proposal.sourceRevision ||
+          proposal.accountId != accountId) {
+        throw StateError(
+          'The proposal is stale or belongs to another account or itinerary.',
+        );
+      }
+      if (approve) {
+        if (!proposal.eligibleForLaterApproval ||
+            proposal.feasibility != MogaFeasibility.feasible ||
+            proposal.missingEvidence.isNotEmpty ||
+            proposal.protectedConflictIds.isNotEmpty) {
+          throw StateError(
+            'Only a current, fully qualified Feasible proposal can be approved.',
+          );
+        }
+        if (!proposal.requiredTouristAuthorizations.every(
+          _confirmedDshAuthorizations.contains,
+        )) {
+          throw StateError(
+            'Confirm each listed authorization before approval.',
+          );
+        }
+        final validator = widget.revalidateDshProposal;
+        if (validator == null || !await validator(proposal, currentContext)) {
+          throw StateError(
+            'Current proposal evidence could not be requalified.',
+          );
+        }
+      }
+      if (!_isOperationCurrent(
+        operation: operation,
+        accountGeneration: generation,
+        acceptedRecordId: sourceRecordId,
+        acceptedRevision: proposal.sourceRevision,
+      )) {
+        throw StateError('The tourist account or accepted revision changed.');
+      }
+      final decidedAt = DateTime.now().toUtc();
+      final updated = await store.recordDshRecoveryDecision(
+        acceptedRecordId: sourceRecordId,
+        expectedCurrentRevision: proposal.sourceRevision,
+        proposalId: proposal.proposalId,
+        decision: _proposalDecisionJson(
+          proposal,
+          status: approve ? 'approved' : 'rejected',
+          decidedAt: decidedAt,
+          evidenceRevalidated: approve,
+          authorizationConfirmed: approve,
+        ),
+        decidedAt: decidedAt,
+        approvedDraft: approve ? proposal.proposedDraft : null,
+      );
+      if (!_isOperationCurrent(
+        operation: operation,
+        accountGeneration: generation,
+        acceptedRecordId: sourceRecordId,
+        acceptedRevision: proposal.sourceRevision,
+      )) {
+        return;
+      }
+      setState(() {
+        _record = updated;
+        _pendingDshProposal = null;
+      });
+      await _recordProposalDecisionNotification(
+        proposal,
+        approved: approve,
+        createdAt: decidedAt,
+      );
+      _showMessage(
+        approve
+            ? 'Reviewed proposal applied as a new local accepted revision.'
+            : 'Proposal rejected; accepted itinerary retained.',
+      );
+    } on Object catch (error) {
+      if (mounted && _isAccountCurrent()) {
+        await _recordProposalFailureNotification(proposal, error);
+        _showMessage(
+          'Could not ${approve ? 'approve' : 'reject'} proposal: $error',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _dshBusy = false);
+    }
+  }
+
+  Future<void> _persistDshDecision({
+    required String proposalId,
+    required String status,
+    required DshDisruptionIdentity identity,
+    required List<String> findings,
+    Map<String, Object?> extra = const {},
+  }) async {
+    final store =
+        widget.localDraftStore ?? await LocalItineraryDraftStore.open();
+    final accountId = _boundAccountId;
+    if (accountId == null || !_isAccountCurrent()) return;
+    try {
+      final now = DateTime.now().toUtc();
+      final updated = await store.recordDshRecoveryDecision(
+        acceptedRecordId: record.id,
+        expectedCurrentRevision: record.revision,
+        proposalId: proposalId,
+        decidedAt: now,
+        decision: {
+          'proposalId': proposalId,
+          'status': status,
+          'accountId': accountId,
+          'itineraryId': record.draft.id,
+          'sourceRevision': record.revision,
+          'disruptionId': identity.disruptionId,
+          'version': identity.version,
+          'disruptionVersionKeys': [identity.versionKey],
+          'evidenceFingerprints': [identity.fingerprint],
+          'findings': findings,
+          'decidedAt': now.toIso8601String(),
+          ...extra,
+        },
+      );
+      if (mounted && _isAccountCurrent()) setState(() => _record = updated);
+    } on Object catch (error) {
+      if (mounted && _isAccountCurrent()) {
+        _showMessage('Assessment history could not be saved locally: $error');
+      }
+    }
+  }
+
+  Future<void> _recordDshResultNotifications(DshRecoveryResult result) async {
+    final accountId = _boundAccountId;
+    if (accountId == null || !_isAccountCurrent()) return;
+    final store =
+        widget.localDraftStore ?? await LocalItineraryDraftStore.open();
+    if (store.ownerId != accountId || !_isAccountCurrent()) return;
+    final now = DateTime.now().toUtc();
+    final knownVersions = store.readDshNotifications();
+    for (final assessment in result.assessments) {
+      final identity = assessment.identity;
+      if (!identity.isValid ||
+          identity.accountId != accountId ||
+          identity.itineraryId != record.draft.id ||
+          identity.itineraryRevision != record.revision) {
+        continue;
+      }
+      if (result.status == DshRecoveryRequestStatus.duplicate) continue;
+      final latestKnownVersion = knownVersions
+          .where((item) => item.disruptionId == identity.disruptionId)
+          .map((item) => item.disruptionVersion)
+          .fold<int>(0, (latest, value) => value > latest ? value : latest);
+      final proposalMatches =
+          result.proposal == null ||
+          (result.proposal!.accountId == accountId &&
+              result.proposal!.itineraryId == record.draft.id &&
+              result.proposal!.sourceRevision == record.revision);
+      final kind = identity.version < latestKnownVersion
+          ? DshLocalNotificationKind.superseded
+          : result.proposal != null && proposalMatches
+          ? DshLocalNotificationKind.proposalAvailable
+          : switch (result.status) {
+              DshRecoveryRequestStatus.superseded ||
+              DshRecoveryRequestStatus.stale =>
+                DshLocalNotificationKind.superseded,
+              DshRecoveryRequestStatus.unavailable ||
+              DshRecoveryRequestStatus.conflicting =>
+                DshLocalNotificationKind.proposalUnavailable,
+              _ => DshLocalNotificationKind.reassessment,
+            };
+      final details = <String>[
+        assessment.reason,
+        ...assessment.diagnostics,
+        ...result.diagnostics,
+      ].where((value) => value.trim().isNotEmpty).toSet().join(' ');
+      final message = switch (kind) {
+        DshLocalNotificationKind.proposalAvailable =>
+          'A recovery proposal is available in the current review session. $details',
+        DshLocalNotificationKind.superseded =>
+          'This reassessment was superseded or is stale. $details',
+        DshLocalNotificationKind.proposalUnavailable =>
+          'A current recovery proposal is unavailable. $details',
+        _ => details.isEmpty ? 'Reassessment completed.' : details,
+      };
+      final proposal = result.proposal;
+      final notification = DshLocalNotification(
+        id: DshLocalNotification.stableId(
+          accountId: accountId,
+          itineraryId: record.draft.id,
+          itineraryRevision: identity.itineraryRevision,
+          disruptionId: identity.disruptionId,
+          disruptionVersion: identity.version,
+          kind: kind,
+          proposalId: proposal?.proposalId,
+        ),
+        accountId: accountId,
+        itineraryId: record.draft.id,
+        itineraryRevision: identity.itineraryRevision,
+        disruptionId: identity.disruptionId,
+        disruptionVersion: identity.version,
+        evidenceFingerprint: identity.fingerprint,
+        kind: kind,
+        title: switch (kind) {
+          DshLocalNotificationKind.proposalAvailable =>
+            'Recovery proposal available',
+          DshLocalNotificationKind.superseded =>
+            'Reassessment is no longer current',
+          DshLocalNotificationKind.proposalUnavailable =>
+            'Recovery proposal unavailable',
+          _ => 'Disruption reassessment completed',
+        },
+        message: message,
+        source: identity.source,
+        createdAt: now,
+        proposalId: proposal?.proposalId,
+      );
+      try {
+        await store.saveDshNotification(notification);
+      } on Object catch (error) {
+        if (mounted && _isAccountCurrent()) {
+          _showMessage(
+            'The assessment is available, but its local notification could not be saved: $error',
+          );
+        }
+      }
+      if (!_isAccountCurrent()) return;
+    }
+  }
+
+  Future<void> _recordProposalDecisionNotification(
+    DshRecoveryProposal proposal, {
+    required bool approved,
+    required DateTime createdAt,
+  }) async {
+    final accountId = _boundAccountId;
+    if (accountId == null || !_isAccountCurrent()) return;
+    final store =
+        widget.localDraftStore ?? await LocalItineraryDraftStore.open();
+    if (store.ownerId != accountId || !_isAccountCurrent()) return;
+    final kind = approved
+        ? DshLocalNotificationKind.approved
+        : DshLocalNotificationKind.rejected;
+    for (final versionKey in proposal.disruptionVersionKeys) {
+      final parts = versionKey.split(':');
+      if (parts.length < 3 || int.tryParse(parts.last) == null) continue;
+      final disruptionId = parts.sublist(1, parts.length - 1).join(':');
+      final version = int.parse(parts.last);
+      if (disruptionId.isEmpty || version < 1) continue;
+      final notification = DshLocalNotification(
+        id: DshLocalNotification.stableId(
+          accountId: accountId,
+          itineraryId: proposal.itineraryId,
+          itineraryRevision: proposal.sourceRevision,
+          disruptionId: disruptionId,
+          disruptionVersion: version,
+          kind: kind,
+          proposalId: proposal.proposalId,
+        ),
+        accountId: accountId,
+        itineraryId: proposal.itineraryId,
+        itineraryRevision: proposal.sourceRevision,
+        disruptionId: disruptionId,
+        disruptionVersion: version,
+        evidenceFingerprint: proposal.evidenceFingerprints.join('|'),
+        kind: kind,
+        title: approved ? 'Recovery approved' : 'Recovery rejected',
+        message: approved
+            ? 'The reviewed feasible proposal was applied as a new local itinerary revision.'
+            : 'The proposal was rejected. The accepted itinerary remains unchanged.',
+        source: 'Tourist review of qualified MO-GA recovery proposal',
+        createdAt: createdAt.toUtc(),
+        proposalId: proposal.proposalId,
+      );
+      try {
+        await store.saveDshNotification(notification);
+      } on Object catch (error) {
+        if (mounted && _isAccountCurrent()) {
+          _showMessage(
+            'The decision was saved, but its local notification could not be saved: $error',
+          );
+        }
+      }
+      if (!_isAccountCurrent()) return;
+    }
+  }
+
+  Future<void> _recordProposalFailureNotification(
+    DshRecoveryProposal proposal,
+    Object error,
+  ) async {
+    final accountId = _boundAccountId;
+    if (accountId == null || !_isAccountCurrent()) return;
+    final store =
+        widget.localDraftStore ?? await LocalItineraryDraftStore.open();
+    if (store.ownerId != accountId || !_isAccountCurrent()) return;
+    final detail = error.toString();
+    final stale =
+        detail.toLowerCase().contains('stale') ||
+        detail.toLowerCase().contains('revision') ||
+        detail.toLowerCase().contains('supersed');
+    final kind = stale
+        ? DshLocalNotificationKind.superseded
+        : DshLocalNotificationKind.proposalUnavailable;
+    for (final versionKey in proposal.disruptionVersionKeys) {
+      final parts = versionKey.split(':');
+      if (parts.length < 3 || int.tryParse(parts.last) == null) continue;
+      final disruptionId = parts.sublist(1, parts.length - 1).join(':');
+      final version = int.parse(parts.last);
+      if (disruptionId.isEmpty || version < 1) continue;
+      final notification = DshLocalNotification(
+        id: DshLocalNotification.stableId(
+          accountId: accountId,
+          itineraryId: proposal.itineraryId,
+          itineraryRevision: proposal.sourceRevision,
+          disruptionId: disruptionId,
+          disruptionVersion: version,
+          kind: kind,
+          proposalId: proposal.proposalId,
+        ),
+        accountId: accountId,
+        itineraryId: proposal.itineraryId,
+        itineraryRevision: proposal.sourceRevision,
+        disruptionId: disruptionId,
+        disruptionVersion: version,
+        evidenceFingerprint: proposal.evidenceFingerprints.join('|'),
+        kind: kind,
+        title: stale
+            ? 'Recovery proposal superseded'
+            : 'Recovery proposal unavailable',
+        message: 'The proposal was not applied: $detail',
+        source: proposal.evidenceProvenance.isEmpty
+            ? 'Qualified recovery proposal review'
+            : proposal.evidenceProvenance.first.source,
+        createdAt: DateTime.now().toUtc(),
+        proposalId: proposal.proposalId,
+      );
+      try {
+        await store.saveDshNotification(notification);
+      } on Object {
+        // The review page still reports the failure; notification storage is
+        // a separate best-effort local presentation path.
+      }
+      if (!_isAccountCurrent()) return;
+    }
+  }
+
+  Map<String, Object?> _proposalDecisionJson(
+    DshRecoveryProposal proposal, {
+    required String status,
+    required DateTime decidedAt,
+    required bool evidenceRevalidated,
+    required bool authorizationConfirmed,
+  }) => {
+    'proposalId': proposal.proposalId,
+    'status': status,
+    'accountId': proposal.accountId,
+    'itineraryId': proposal.itineraryId,
+    'sourceRevision': proposal.sourceRevision,
+    'disruptionVersionKeys': proposal.disruptionVersionKeys,
+    'evidenceFingerprints': proposal.evidenceFingerprints,
+    'evidenceProvenance': proposal.evidenceProvenance
+        .map(_provenanceJson)
+        .toList(),
+    'affectedStopIds': proposal.affectedStopIds,
+    'affectedSegmentIds': proposal.affectedSegmentIds,
+    'affectedDays': proposal.affectedDays,
+    'protectedArrangementIds': proposal.protectedArrangementIds,
+    'protectedConflictIds': proposal.protectedConflictIds,
+    'completedStopIds': proposal.completedStopIds,
+    'feasibility': proposal.feasibility.name,
+    'eligibleForApproval': proposal.eligibleForLaterApproval,
+    'evidenceRevalidated': evidenceRevalidated,
+    'authorizationConfirmed': authorizationConfirmed,
+    'originalSchedule': proposal.originalSchedule,
+    'proposedSchedule': proposal.proposedSchedule
+        .map(
+          (day) => {
+            'dayNumber': day.dayNumber,
+            'date': day.date?.toIso8601String(),
+            'destinationIds': day.destinationIds,
+            'travelKm': day.travelKm,
+            'travelMinutes': day.travelMinutes,
+            'visitMinutes': day.visitMinutes,
+            'waitingMinutes': day.waitingMinutes,
+            'workloadMinutes': day.scheduledWorkloadMinutes,
+            'remainingCapacityMinutes': day.remainingCapacityMinutes,
+            'routeEvidenceReferences': day.routeEvidenceReferences,
+            'stops': day.stops
+                .map(
+                  (stop) => {
+                    'destinationId': stop.destinationId,
+                    'arrivalMinute': stop.arrivalMinute,
+                    'visitStartMinute': stop.visitStartMinute,
+                    'visitEndMinute': stop.visitEndMinute,
+                    'travelMinutes': stop.travelMinutes,
+                    'visitMinutes': stop.visitMinutes,
+                    'waitingMinutes': stop.waitingMinutes,
+                  },
+                )
+                .toList(),
+          },
+        )
+        .toList(),
+    'originalTotals': _totalsJson(proposal.originalTotals),
+    'proposedTotals': _totalsJson(proposal.proposedTotals),
+    'reasons': proposal.reasons,
+    'diagnostics': proposal.diagnostics,
+    'missingEvidence': proposal.missingEvidence,
+    'requiredTouristAuthorizations': proposal.requiredTouristAuthorizations,
+    'planningMethod': proposal.planningMethod.name,
+    'carsRunReference': proposal.carsRunReference,
+    'createdAt': proposal.createdAt.toIso8601String(),
+    'decidedAt': decidedAt.toIso8601String(),
+    'candidateQualificationPolicyId': proposal.candidateQualificationPolicyId,
+    'candidateEvidenceFingerprints': proposal.candidateEvidenceFingerprints,
+    'optimizationContextPolicyId': proposal.optimizationContextPolicyId,
+    'optimizationContextEvidenceFingerprints':
+        proposal.optimizationContextEvidenceFingerprints,
+    'proposedChanges': proposal.proposedChanges,
+  };
+
+  Map<String, Object?> _provenanceJson(DshEvidenceProvenance item) => {
+    'source': item.source,
+    'reference': item.reference,
+    'observedAt': item.observedAt?.toUtc().toIso8601String(),
+  };
+
+  Map<String, Object?> _totalsJson(DshRecoveryTotals totals) => {
+    'distanceKm': totals.distanceKm,
+    'travelMinutes': totals.travelMinutes,
+    'visitMinutes': totals.visitMinutes,
+    'waitingMinutes': totals.waitingMinutes,
+    'mandatoryCost': totals.mandatoryCost,
+    'currency': totals.currency,
+  };
 
   Future<void> _openReassessment() async {
     final workflow = widget.qualifiedWorkflow;
@@ -647,11 +1669,21 @@ class _LocalAcceptedItineraryReviewPageState
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  static Map<String, dynamic> _map(Object? value) =>
-      value is Map<String, dynamic> ? value : const {};
+  static Map<String, dynamic> _map(Object? value) => value is Map
+      ? Map<String, dynamic>.from(
+          value.map((key, item) => MapEntry(key.toString(), item)),
+        )
+      : const {};
 
   static List<Map<String, dynamic>> _list(Object? value) => value is List
-      ? value.whereType<Map<String, dynamic>>().toList()
+      ? value
+            .whereType<Map>()
+            .map(
+              (item) => Map<String, dynamic>.from(
+                item.map((key, entry) => MapEntry(key.toString(), entry)),
+              ),
+            )
+            .toList()
       : const [];
 
   static String _number(Object? value, String unit) =>
@@ -687,4 +1719,38 @@ class _LocalAcceptedItineraryReviewPageState
           ?.destination
           .name ??
       'Unknown destination';
+}
+
+class _ReviewPageDshStateReader implements DshRecoveryCurrentStateReader {
+  _ReviewPageDshStateReader({
+    required this.store,
+    required this.itineraryId,
+    required String? Function() activeAccountId,
+  }) : _activeAccountId = activeAccountId;
+
+  final LocalItineraryDraftRepository store;
+  final String itineraryId;
+  final String? Function() _activeAccountId;
+
+  @override
+  String? get activeAccountId => _activeAccountId();
+
+  @override
+  Future<DshAcceptedItineraryContext?> readCurrentAcceptedContext() async {
+    final accountId = activeAccountId;
+    if (accountId == null || accountId.isEmpty || store.ownerId != accountId) {
+      return null;
+    }
+    final current =
+        store
+            .readAcceptedItineraries()
+            .where((item) => item.draft.id == itineraryId)
+            .toList()
+          ..sort((a, b) => b.acceptedAt.compareTo(a.acceptedAt));
+    if (current.isEmpty) return null;
+    return DshAcceptedItineraryContext(
+      accountId: accountId,
+      record: current.first,
+    );
+  }
 }

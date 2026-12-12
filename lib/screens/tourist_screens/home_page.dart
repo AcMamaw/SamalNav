@@ -3,11 +3,14 @@ import 'package:flutter/material.dart';
 import '../../theme/palette.dart';
 import '../../models/review.dart';
 import '../../models/destination_record.dart';
+import '../../models/dsh_local_notification.dart';
 import '../../services/destination_service.dart';
 import '../../widgets/destination_review_section.dart';
 import '../../widgets/destination_photo.dart';
 import '../../utils/destination_photo_url.dart';
 import '../../services/tourist_favorites_repository.dart';
+import '../../services/local_itinerary_draft_store.dart';
+import 'local_accepted_itinerary_review_page.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 typedef _P = AppPalette;
@@ -107,10 +110,16 @@ class Place {
 
 // ═════════════════════════════════════════════════════════════════════
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, this.destinationLoader, this.favoritesRepository});
+  const HomePage({
+    super.key,
+    this.destinationLoader,
+    this.favoritesRepository,
+    this.localDraftStore,
+  });
 
   final Future<List<DestinationRecord>> Function()? destinationLoader;
   final TouristFavoritesRepository? favoritesRepository;
+  final LocalItineraryDraftRepository? localDraftStore;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -261,46 +270,170 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  void _showNotifications() {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (context) => Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(28),
-        decoration: const BoxDecoration(
-          color: _P.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        child: const SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.notifications_none_rounded,
-                size: 40,
-                color: _P.inkSoft,
-              ),
-              SizedBox(height: 12),
-              Text(
-                'No notifications available',
-                style: TextStyle(
-                  color: _P.deepNavy,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
+  Future<void> _showNotifications() async {
+    try {
+      final store =
+          widget.localDraftStore ?? await LocalItineraryDraftStore.open();
+      final accountId = store.ownerId;
+      final notifications = accountId == null
+          ? const <DshLocalNotification>[]
+          : store.readDshNotifications();
+      if (!mounted || (accountId != null && store.ownerId != accountId)) return;
+      await showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        isScrollControlled: true,
+        builder: (sheetContext) => SafeArea(
+          child: Container(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.78,
+            ),
+            padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
+            decoration: const BoxDecoration(
+              color: _P.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'On-device notifications',
+                  style: TextStyle(
+                    color: _P.deepNavy,
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
-              ),
-              SizedBox(height: 6),
-              Text(
-                'Notifications are not connected to a delivery service yet.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: _P.inkSoft),
-              ),
-            ],
+                const SizedBox(height: 4),
+                const Text(
+                  'Stored on this device. Background checks and push delivery are unavailable.',
+                  style: TextStyle(color: _P.inkSoft, fontSize: 12),
+                ),
+                const SizedBox(height: 12),
+                if (notifications.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 30),
+                    child: Center(
+                      child: Text('No local disruption notifications yet.'),
+                    ),
+                  )
+                else
+                  Flexible(
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: notifications.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (context, index) {
+                        final notification = notifications[index];
+                        final currentRecord = store
+                            .readAcceptedItineraries()
+                            .where(
+                              (record) =>
+                                  record.draft.id == notification.itineraryId,
+                            )
+                            .firstOrNull;
+                        final isStale =
+                            currentRecord == null ||
+                            currentRecord.revision !=
+                                notification.itineraryRevision;
+                        final helper = [
+                          if (notification.kind ==
+                              DshLocalNotificationKind.proposalAvailable)
+                            'Proposal details are session-only; this notice cannot approve it.',
+                          if (isStale)
+                            'This notice refers to an older revision. Opening uses the current itinerary.',
+                          if (!isStale)
+                            'Open the current itinerary for review.',
+                        ].join(' ');
+                        return ListTile(
+                          key: Key('dsh_local_notification_${notification.id}'),
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(
+                            notification.isRead
+                                ? Icons.notifications_none_rounded
+                                : Icons.notifications_active_rounded,
+                            color: notification.isRead ? _P.inkSoft : _P.blue,
+                          ),
+                          title: Text(
+                            notification.title,
+                            style: TextStyle(
+                              fontWeight: notification.isRead
+                                  ? FontWeight.w500
+                                  : FontWeight.w800,
+                            ),
+                          ),
+                          subtitle: Text(
+                            '${notification.message}\n$helper\n'
+                            '${notification.source} · ${notification.createdAt.toLocal()}',
+                          ),
+                          isThreeLine: true,
+                          onTap: () => _openDshNotification(
+                            store,
+                            notification,
+                            accountId,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
-      ),
-    );
+      );
+    } on Object catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Local notifications unavailable: $error')),
+        );
+      }
+    }
+  }
+
+  Future<void> _openDshNotification(
+    LocalItineraryDraftRepository store,
+    DshLocalNotification notification,
+    String? accountId,
+  ) async {
+    try {
+      if (accountId == null || store.ownerId != accountId) {
+        throw StateError('The active tourist account changed.');
+      }
+      await store.markDshNotificationRead(notification.id);
+      if (!mounted || store.ownerId != accountId) return;
+      final currentRecord = store
+          .readAcceptedItineraries()
+          .where((record) => record.draft.id == notification.itineraryId)
+          .firstOrNull;
+      Navigator.of(context).pop();
+      if (currentRecord == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'The accepted itinerary is unavailable on this device.',
+            ),
+          ),
+        );
+        return;
+      }
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => LocalAcceptedItineraryReviewPage(
+            record: currentRecord,
+            localDraftStore: store,
+          ),
+        ),
+      );
+    } on Object catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not open this local notification: $error'),
+          ),
+        );
+      }
+    }
   }
 
   void _showPlaceDetail(Place place) {
@@ -769,6 +902,7 @@ class _HomePageState extends State<HomePage> {
                     ),
                     const SizedBox(width: 8),
                     GestureDetector(
+                      key: const Key('show_local_notifications'),
                       onTap: _showNotifications,
                       child: Container(
                         padding: const EdgeInsets.all(10),

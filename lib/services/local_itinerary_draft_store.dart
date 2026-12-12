@@ -4,6 +4,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/destination_record.dart';
+import '../models/dsh_local_notification.dart';
 import '../models/draft_persistence_status.dart';
 import '../models/itinerary_draft.dart';
 import '../models/pre_booked_reservation.dart';
@@ -34,7 +35,26 @@ abstract interface class LocalItineraryDraftRepository {
 
   List<LocalAcceptedItineraryRecord> readAcceptedItineraries();
 
+  Future<DshLocalNotification> saveDshNotification(
+    DshLocalNotification notification,
+  );
+
+  List<DshLocalNotification> readDshNotifications();
+
+  Future<DshLocalNotification> markDshNotificationRead(String notificationId);
+
   LocalAcceptedItineraryRecord? readAcceptedItinerary(String recordId);
+
+  /// Records a tourist's explicit DSH decision and, for approval, the exact
+  /// previously reviewed qualified draft in one accepted-record write.
+  Future<LocalAcceptedItineraryRecord> recordDshRecoveryDecision({
+    required String acceptedRecordId,
+    required String expectedCurrentRevision,
+    required String proposalId,
+    required Map<String, Object?> decision,
+    required DateTime decidedAt,
+    ItineraryDraft? approvedDraft,
+  });
 
   Future<LocalAcceptedItineraryRecord> recordAcceptedStopCompletion({
     required String acceptedRecordId,
@@ -55,6 +75,7 @@ class LocalItineraryDraftStore implements LocalItineraryDraftRepository {
   static const int formatVersion = 1;
   static const String _keyPrefix = 'draft:';
   static const String _acceptedKeyPrefix = 'accepted:';
+  static const String _dshNotificationKeyPrefix = 'dsh-notification:';
 
   final Box<String> _box;
   final String? _ownerId;
@@ -188,6 +209,7 @@ class LocalItineraryDraftStore implements LocalItineraryDraftRepository {
         'Saving private Pre-Booked information requires an authenticated tourist owner.',
       );
     }
+    var recoveryHistory = const <Map<String, dynamic>>[];
     if (expectedCurrentRevision != null) {
       final current = readAcceptedItineraries()
           .where((record) => record.draft.id == accepted.id)
@@ -197,6 +219,8 @@ class LocalItineraryDraftStore implements LocalItineraryDraftRepository {
           'Accepted itinerary changed before the proposed revision could be saved.',
         );
       }
+      // Carry recovery decisions into an accepted extension revision.
+      recoveryHistory = current.recoveryHistory;
     }
     final acceptedTime = (approvedAt ?? DateTime.now()).toUtc();
     final revision = accepted.updatedAt.toUtc().toIso8601String();
@@ -209,6 +233,7 @@ class LocalItineraryDraftStore implements LocalItineraryDraftRepository {
       'draft': _draftToJson(accepted),
       'qualifiedResult': _qualifiedResultToJson(result),
       'qualificationState': 'historicalEvidence',
+      'recoveryHistory': recoveryHistory,
     };
     _requireActiveOwner();
     await _box.put(
@@ -258,6 +283,142 @@ class LocalItineraryDraftStore implements LocalItineraryDraftRepository {
   }
 
   @override
+  Future<LocalAcceptedItineraryRecord> recordDshRecoveryDecision({
+    required String acceptedRecordId,
+    required String expectedCurrentRevision,
+    required String proposalId,
+    required Map<String, Object?> decision,
+    required DateTime decidedAt,
+    ItineraryDraft? approvedDraft,
+  }) async {
+    if (proposalId.trim().isEmpty ||
+        decision['proposalId'] != proposalId ||
+        decision['sourceRevision'] != expectedCurrentRevision ||
+        !{
+          'approved',
+          'rejected',
+          'advisory',
+          'assessed',
+        }.contains(decision['status'])) {
+      throw ArgumentError('The DSH decision record is incomplete.');
+    }
+    final recordsBeforeDecision = readAcceptedItineraries();
+    LocalAcceptedItineraryRecord? existingDecision;
+    for (final item in recordsBeforeDecision) {
+      if (item.recoveryHistory.any(
+        (event) => event['proposalId'] == proposalId,
+      )) {
+        existingDecision = item;
+        break;
+      }
+    }
+    if (existingDecision != null) {
+      return recordsBeforeDecision
+              .where((item) => item.draft.id == existingDecision!.draft.id)
+              .firstOrNull ??
+          existingDecision;
+    }
+    final current = readAcceptedItineraries()
+        .where((item) => item.draft.id == decision['itineraryId'])
+        .firstOrNull;
+    if (current == null ||
+        current.id != acceptedRecordId ||
+        current.revision != expectedCurrentRevision) {
+      throw StateError('Accepted itinerary changed before the DSH decision.');
+    }
+    if (decision['accountId'] != _ownerId ||
+        current.draft.id != decision['itineraryId']) {
+      throw StateError('The DSH decision belongs to another account or trip.');
+    }
+
+    final raw = _box.get('$_acceptedKeyPrefix$acceptedRecordId');
+    if (raw == null) throw StateError('Accepted itinerary is unavailable.');
+    final payload = _readAcceptedRecord(raw);
+    if (!_isOwnedByCurrentUser(payload) ||
+        payload['revision'] != expectedCurrentRevision) {
+      throw StateError('Accepted itinerary changed before the DSH decision.');
+    }
+    final history = [...current.recoveryHistory, _jsonSafeMap(decision)];
+    _requireActiveOwner();
+    if (decision['status'] != 'approved') {
+      payload['recoveryHistory'] = history;
+      await _box.put(
+        '$_acceptedKeyPrefix$acceptedRecordId',
+        jsonEncode(payload),
+      );
+      return readAcceptedItinerary(acceptedRecordId)!;
+    }
+
+    final result = approvedDraft?.optimizationResult;
+    if (approvedDraft == null ||
+        approvedDraft.id != current.draft.id ||
+        approvedDraft.method != current.draft.method ||
+        approvedDraft.stage != DraftStage.itineraryReview ||
+        result is! QualifiedMogaOptimizationResult ||
+        result.feasibility != MogaFeasibility.feasible ||
+        result.itineraryDraftId != current.draft.id ||
+        decision['feasibility'] != MogaFeasibility.feasible.name ||
+        decision['eligibleForApproval'] != true ||
+        decision['evidenceRevalidated'] != true ||
+        decision['authorizationConfirmed'] != true ||
+        decision['requiredTouristAuthorizations'] is! List ||
+        (decision['requiredTouristAuthorizations'] as List).isEmpty ||
+        result.selectedFeasibleCandidate == null ||
+        !_sameStringSet(
+          result.selectedDestinationIds,
+          approvedDraft.stops
+              .where((item) => item.isIncluded)
+              .map((item) => item.destinationId),
+        )) {
+      throw StateError(
+        'Only the exact eligible Feasible proposal can be approved.',
+      );
+    }
+    _validateRecoveryDraft(current.draft, approvedDraft);
+    final now = decidedAt.toUtc();
+    final sourceUpdatedAt = DateTime.parse(current.revision).toUtc();
+    final revisionTime = now.isAfter(sourceUpdatedAt)
+        ? now
+        : sourceUpdatedAt.add(const Duration(microseconds: 1));
+    final accepted = ItineraryDraft(
+      id: approvedDraft.id,
+      method: approvedDraft.method,
+      stage: approvedDraft.stage,
+      createdAt: approvedDraft.createdAt,
+      updatedAt: revisionTime,
+      trip: approvedDraft.trip,
+      stops: approvedDraft.stops,
+      selectedCircuits: approvedDraft.selectedCircuits,
+      preBookedReservations: approvedDraft.preBookedReservations,
+      completedStops: approvedDraft.completedStops,
+      carsRunReference: approvedDraft.carsRunReference,
+      optimizationResult: approvedDraft.optimizationResult,
+    );
+    final resultingRevision = revisionTime.toIso8601String();
+    final approvedHistory = [
+      ...current.recoveryHistory,
+      _jsonSafeMap({...decision, 'resultingRevision': resultingRevision}),
+    ];
+    final next = <String, Object?>{
+      'formatVersion': formatVersion,
+      'storageState': 'acceptedQualifiedItinerary',
+      'ownerId': _ownerId,
+      'acceptedAt': now.toIso8601String(),
+      'revision': resultingRevision,
+      'draft': _draftToJson(accepted),
+      'qualifiedResult': _qualifiedResultToJson(result),
+      'qualificationState': 'historicalEvidence',
+      'recoveryHistory': approvedHistory,
+    };
+    _requireActiveOwner();
+    await _box.put(
+      '$_acceptedKeyPrefix${accepted.id}:$resultingRevision',
+      jsonEncode(next),
+    );
+    return readAcceptedItinerary('${accepted.id}:$resultingRevision')!;
+  }
+
+  @override
   List<LocalAcceptedItineraryRecord> readAcceptedItineraries() {
     if (!_isActiveOwner) return const [];
     final records = <LocalAcceptedItineraryRecord>[];
@@ -280,6 +441,130 @@ class LocalItineraryDraftStore implements LocalItineraryDraftRepository {
     final record = _readAcceptedRecord(raw);
     if (!_isOwnedByCurrentUser(record)) return null;
     return _acceptedRecordFromJson(record);
+  }
+
+  String _dshNotificationKey(String notificationId) =>
+      '$_dshNotificationKeyPrefix${Uri.encodeComponent(_ownerId ?? '')}:$notificationId';
+
+  @override
+  Future<DshLocalNotification> saveDshNotification(
+    DshLocalNotification notification,
+  ) async {
+    if (_ownerId == null || _ownerId.trim().isEmpty || !_isActiveOwner) {
+      throw StateError(
+        'Local DSH notifications require the active tourist account.',
+      );
+    }
+    if (notification.accountId != _ownerId ||
+        notification.id !=
+            DshLocalNotification.stableId(
+              accountId: notification.accountId,
+              itineraryId: notification.itineraryId,
+              itineraryRevision: notification.itineraryRevision,
+              disruptionId: notification.disruptionId,
+              disruptionVersion: notification.disruptionVersion,
+              kind: notification.kind,
+              proposalId: notification.proposalId,
+            )) {
+      throw StateError(
+        'The DSH notification identity is invalid or belongs to another account.',
+      );
+    }
+    final key = _dshNotificationKey(notification.id);
+    final priorRaw = _box.get(key);
+    final prior = priorRaw == null
+        ? null
+        : DshLocalNotification.fromJson(
+            _asMap(
+              _readDshNotificationRecord(priorRaw)['notification'],
+              'DSH notification',
+            ),
+          );
+    if (prior != null &&
+        prior.evidenceFingerprint != notification.evidenceFingerprint) {
+      throw StateError(
+        'A different evidence payload already uses this disruption version.',
+      );
+    }
+    final value = prior?.isRead == true && notification.readAt == null
+        ? notification.copyWith(readAt: prior!.readAt)
+        : notification;
+    _requireActiveOwner();
+    await _box.put(
+      key,
+      jsonEncode({
+        'formatVersion': formatVersion,
+        'storageState': 'localDshNotification',
+        'notification': value.toJson(),
+      }),
+    );
+    return value;
+  }
+
+  @override
+  List<DshLocalNotification> readDshNotifications() {
+    if (_ownerId == null || !_isActiveOwner) return const [];
+    final ownerPrefix =
+        '$_dshNotificationKeyPrefix${Uri.encodeComponent(_ownerId)}:';
+    final values = <DshLocalNotification>[];
+    for (final key in _box.keys.whereType<String>().where(
+      (key) => key.startsWith(ownerPrefix),
+    )) {
+      final raw = _box.get(key);
+      if (raw == null) continue;
+      final notification = DshLocalNotification.fromJson(
+        _asMap(
+          _readDshNotificationRecord(raw)['notification'],
+          'DSH notification',
+        ),
+      );
+      if (notification.accountId == _ownerId) values.add(notification);
+    }
+    values.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return List.unmodifiable(values);
+  }
+
+  @override
+  Future<DshLocalNotification> markDshNotificationRead(
+    String notificationId,
+  ) async {
+    if (_ownerId == null || !_isActiveOwner) {
+      throw StateError('The active tourist account changed.');
+    }
+    final key = _dshNotificationKey(notificationId);
+    final raw = _box.get(key);
+    if (raw == null) throw StateError('Local DSH notification is unavailable.');
+    final notification = DshLocalNotification.fromJson(
+      _asMap(
+        _readDshNotificationRecord(raw)['notification'],
+        'DSH notification',
+      ),
+    );
+    if (notification.accountId != _ownerId) {
+      throw StateError('Local DSH notification belongs to another account.');
+    }
+    final updated = notification.isRead
+        ? notification
+        : notification.copyWith(readAt: DateTime.now().toUtc());
+    _requireActiveOwner();
+    await _box.put(
+      key,
+      jsonEncode({
+        'formatVersion': formatVersion,
+        'storageState': 'localDshNotification',
+        'notification': updated.toJson(),
+      }),
+    );
+    return updated;
+  }
+
+  Map<String, dynamic> _readDshNotificationRecord(String raw) {
+    final record = _asMap(jsonDecode(raw), 'local DSH notification record');
+    if (record['formatVersion'] != formatVersion ||
+        record['storageState'] != 'localDshNotification') {
+      throw const FormatException('Unsupported local DSH notification record.');
+    }
+    return record;
   }
 
   Map<String, dynamic> _readAcceptedRecord(String raw) {
@@ -305,7 +590,109 @@ class LocalItineraryDraftStore implements LocalItineraryDraftRepository {
       qualifiedResult: Map<String, dynamic>.unmodifiable(
         _asMap(record['qualifiedResult'], 'qualifiedResult'),
       ),
+      recoveryHistory: record['recoveryHistory'] == null
+          ? const []
+          : _asList(record['recoveryHistory'], 'recoveryHistory')
+                .map(
+                  (item) => Map<String, dynamic>.unmodifiable(
+                    _asMap(item, 'recoveryHistory entry'),
+                  ),
+                )
+                .toList(growable: false),
     );
+  }
+
+  static Map<String, Object?> _jsonSafeMap(Map<String, Object?> value) =>
+      Map<String, Object?>.from(jsonDecode(jsonEncode(value)) as Map);
+
+  static void _validateRecoveryDraft(
+    ItineraryDraft original,
+    ItineraryDraft proposed,
+  ) {
+    if (proposed.trip.durationDays != original.trip.durationDays ||
+        proposed.trip.startDate != original.trip.startDate ||
+        jsonEncode(_tripToJson(proposed.trip)) !=
+            jsonEncode(_tripToJson(original.trip)) ||
+        jsonEncode(proposed.selectedCircuits.map((item) => item.id).toList()) !=
+            jsonEncode(
+              original.selectedCircuits.map((item) => item.id).toList(),
+            ) ||
+        proposed.method != original.method ||
+        proposed.carsRunReference?.id != original.carsRunReference?.id ||
+        proposed.completedStops.length != original.completedStops.length ||
+        proposed.preBookedReservations.length !=
+            original.preBookedReservations.length ||
+        proposed.stops.length != original.stops.length) {
+      throw StateError(
+        'The recovery proposal changed protected itinerary inputs.',
+      );
+    }
+    final completed = original.completedStops
+        .map((item) => item.destinationId)
+        .toSet();
+    for (final item in original.completedStops) {
+      if (!proposed.completedStops.any((next) => next.sameAs(item))) {
+        throw StateError(
+          'Completed-stop history cannot be changed by recovery.',
+        );
+      }
+    }
+    final originalStops = {
+      for (final item in original.stops) item.destinationId: item,
+    };
+    for (final item in proposed.stops) {
+      final prior = originalStops[item.destinationId];
+      if (prior == null ||
+          prior.isIncluded != item.isIncluded ||
+          prior.assignedDay != item.assignedDay ||
+          prior.selectionOrder != item.selectionOrder ||
+          prior.provenance.length != item.provenance.length ||
+          !prior.provenance.every(item.provenance.contains) ||
+          jsonEncode(prior.selectedActivityIds) !=
+              jsonEncode(item.selectedActivityIds) ||
+          prior.destination.id != item.destination.id) {
+        throw StateError(
+          'Recovery cannot modify destination identity, selection, activity, provenance, or day assignment.',
+        );
+      }
+    }
+    final originalIncluded = original.stops
+        .where(
+          (item) => item.isIncluded && !completed.contains(item.destinationId),
+        )
+        .map((item) => item.destinationId)
+        .toSet();
+    final proposedIncluded = proposed.stops
+        .where(
+          (item) => item.isIncluded && !completed.contains(item.destinationId),
+        )
+        .map((item) => item.destinationId)
+        .toSet();
+    if (!originalIncluded.containsAll(proposedIncluded) ||
+        !proposedIncluded.containsAll(originalIncluded)) {
+      throw StateError('Recovery cannot remove or add selected destinations.');
+    }
+    for (final reservation in original.preBookedReservations) {
+      final retained = proposed.preBookedReservations
+          .where((item) => item.id == reservation.id)
+          .firstOrNull;
+      if (retained == null ||
+          jsonEncode(_reservationToJson(retained)) !=
+              jsonEncode(_reservationToJson(reservation))) {
+        throw StateError(
+          'Pre-Booked commitments cannot be modified by recovery.',
+        );
+      }
+    }
+  }
+
+  static bool _sameStringSet(Iterable<String> a, Iterable<String> b) {
+    final left = a.toSet();
+    final right = b.toSet();
+    return left.length == a.length &&
+        right.length == b.length &&
+        left.containsAll(right) &&
+        right.containsAll(left);
   }
 
   static Map<String, Object?> _qualifiedResultToJson(
@@ -1271,12 +1658,14 @@ class LocalAcceptedItineraryRecord {
   final DateTime acceptedAt;
   final String revision;
   final Map<String, dynamic> qualifiedResult;
+  final List<Map<String, dynamic>> recoveryHistory;
 
   const LocalAcceptedItineraryRecord({
     required this.draft,
     required this.acceptedAt,
     required this.revision,
     required this.qualifiedResult,
+    this.recoveryHistory = const [],
   });
 
   String get id => '${draft.id}:$revision';

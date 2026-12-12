@@ -6,6 +6,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:samal_nav/algorithms/manual_selection_workflow.dart';
 import 'package:samal_nav/algorithms/qualified_moga_optimizer.dart';
 import 'package:samal_nav/models/destination_record.dart';
+import 'package:samal_nav/models/dsh_local_notification.dart';
 import 'package:samal_nav/models/draft_persistence_status.dart';
 import 'package:samal_nav/models/itinerary_draft.dart';
 import 'package:samal_nav/models/pre_booked_reservation.dart';
@@ -32,6 +33,156 @@ void main() {
     await draftBox.clear();
     store = LocalItineraryDraftStore(box: draftBox, ownerId: 'test-tourist');
   });
+
+  test(
+    'local DSH notifications deduplicate, remain account-scoped and reopen',
+    () async {
+      const accountId = 'test-tourist';
+      const itineraryId = 'itinerary-local';
+      const revision = 'revision-1';
+      const disruptionId = 'delay-segment-1';
+      const disruptionVersion = 1;
+      const kind = DshLocalNotificationKind.reassessment;
+      final notification = DshLocalNotification(
+        id: DshLocalNotification.stableId(
+          accountId: accountId,
+          itineraryId: itineraryId,
+          itineraryRevision: revision,
+          disruptionId: disruptionId,
+          disruptionVersion: disruptionVersion,
+          kind: kind,
+        ),
+        accountId: accountId,
+        itineraryId: itineraryId,
+        itineraryRevision: revision,
+        disruptionId: disruptionId,
+        disruptionVersion: disruptionVersion,
+        evidenceFingerprint: 'delay-payload-1',
+        kind: kind,
+        title: 'Delay reassessment completed',
+        message: 'The reported delay has an advisory assessment.',
+        source: 'Tourist-reported; not externally verified',
+        createdAt: DateTime.utc(2026, 12, 12, 1),
+      );
+
+      await store.saveDshNotification(notification);
+      await store.saveDshNotification(notification);
+      expect(store.readDshNotifications(), hasLength(1));
+      final marked = await store.markDshNotificationRead(notification.id);
+      expect(marked.isRead, isTrue);
+      expect(marked.readAt, isNotNull);
+      expect(
+        LocalItineraryDraftStore(
+          box: draftBox,
+          ownerId: 'another-tourist',
+        ).readDshNotifications(),
+        isEmpty,
+      );
+
+      await draftBox.close();
+      draftBox = await Hive.openBox<String>(LocalItineraryDraftStore.boxName);
+      store = LocalItineraryDraftStore(box: draftBox, ownerId: accountId);
+      final reopened = store.readDshNotifications();
+      expect(reopened, hasLength(1));
+      expect(reopened.single.id, notification.id);
+      expect(reopened.single.source, notification.source);
+      expect(reopened.single.isRead, isTrue);
+      expect(reopened.single.createdAt, notification.createdAt);
+    },
+  );
+
+  test(
+    'local DSH notifications reject conflicting payloads for one version',
+    () async {
+      const accountId = 'test-tourist';
+      const kind = DshLocalNotificationKind.reassessment;
+      final id = DshLocalNotification.stableId(
+        accountId: accountId,
+        itineraryId: 'trip-conflict',
+        itineraryRevision: 'revision-1',
+        disruptionId: 'weather-stop-1',
+        disruptionVersion: 1,
+        kind: kind,
+      );
+      DshLocalNotification makeNotification(String fingerprint) =>
+          DshLocalNotification(
+            id: id,
+            accountId: accountId,
+            itineraryId: 'trip-conflict',
+            itineraryRevision: 'revision-1',
+            disruptionId: 'weather-stop-1',
+            disruptionVersion: 1,
+            evidenceFingerprint: fingerprint,
+            kind: kind,
+            title: 'Weather reassessment',
+            message: 'Synthetic qualified outcome.',
+            source: 'Synthetic controlled test evidence',
+            createdAt: DateTime.utc(2026, 12, 12, 1),
+          );
+
+      await store.saveDshNotification(makeNotification('evidence-a'));
+      await expectLater(
+        store.saveDshNotification(makeNotification('evidence-b')),
+        throwsStateError,
+      );
+      expect(
+        store.readDshNotifications().single.evidenceFingerprint,
+        'evidence-a',
+      );
+    },
+  );
+
+  test(
+    'local DSH notifications are hidden and immutable after account switch',
+    () async {
+      var activeAccountId = 'test-tourist';
+      store = LocalItineraryDraftStore(
+        box: draftBox,
+        ownerId: 'test-tourist',
+        activeOwnerId: () => activeAccountId,
+      );
+      const kind = DshLocalNotificationKind.reassessment;
+      const itineraryId = 'trip-account-switch';
+      const revision = 'revision-1';
+      const disruptionId = 'delay-segment';
+      final notification = DshLocalNotification(
+        id: DshLocalNotification.stableId(
+          accountId: 'test-tourist',
+          itineraryId: itineraryId,
+          itineraryRevision: revision,
+          disruptionId: disruptionId,
+          disruptionVersion: 1,
+          kind: kind,
+        ),
+        accountId: 'test-tourist',
+        itineraryId: itineraryId,
+        itineraryRevision: revision,
+        disruptionId: disruptionId,
+        disruptionVersion: 1,
+        evidenceFingerprint: 'delay-evidence',
+        kind: kind,
+        title: 'Delay reassessment',
+        message: 'Synthetic controlled test result.',
+        source: 'Tourist-reported test fixture',
+        createdAt: DateTime.utc(2026, 12, 12),
+      );
+      await store.saveDshNotification(notification);
+      activeAccountId = 'second-tourist';
+
+      expect(store.readDshNotifications(), isEmpty);
+      await expectLater(
+        store.markDshNotificationRead(notification.id),
+        throwsStateError,
+      );
+      expect(
+        LocalItineraryDraftStore(
+          box: draftBox,
+          ownerId: 'second-tourist',
+        ).readDshNotifications(),
+        isEmpty,
+      );
+    },
+  );
 
   tearDownAll(() async {
     await Hive.close();
@@ -249,6 +400,134 @@ void main() {
     expect(store.readAcceptedItineraries().first.revision, current.revision);
     expect(store.readAcceptedItineraries(), hasLength(2));
   });
+
+  test(
+    'DSH rejection persists history without changing accepted revision',
+    () async {
+      await store.saveAcceptedItinerary(
+        _acceptedQualifiedDraft(),
+        approvedAt: DateTime.utc(2026, 12, 10, 1),
+      );
+      final source = store.readAcceptedItineraries().single;
+      final decision = {
+        'proposalId': 'dsh-recovery:reject-1',
+        'status': 'rejected',
+        'accountId': 'test-tourist',
+        'itineraryId': source.draft.id,
+        'sourceRevision': source.revision,
+        'feasibility': 'feasible',
+        'eligibleForApproval': true,
+        'evidenceRevalidated': true,
+        'authorizationConfirmed': true,
+        'requiredTouristAuthorizations': ['Review the proposal'],
+        'evidenceFingerprints': ['synthetic-fingerprint'],
+      };
+      final rejected = await store.recordDshRecoveryDecision(
+        acceptedRecordId: source.id,
+        expectedCurrentRevision: source.revision,
+        proposalId: 'dsh-recovery:reject-1',
+        decision: decision,
+        decidedAt: DateTime.utc(2026, 12, 10, 2),
+      );
+      expect(rejected.revision, source.revision);
+      expect(
+        rejected.draft.stops.map((item) => item.destinationId),
+        source.draft.stops.map((item) => item.destinationId),
+      );
+      expect(rejected.draft.completedStops, source.draft.completedStops);
+      expect(rejected.recoveryHistory.single['status'], 'rejected');
+      await store.recordDshRecoveryDecision(
+        acceptedRecordId: source.id,
+        expectedCurrentRevision: source.revision,
+        proposalId: 'dsh-recovery:reject-1',
+        decision: decision,
+        decidedAt: DateTime.utc(2026, 12, 10, 2),
+      );
+      expect(
+        store.readAcceptedItineraries().single.recoveryHistory,
+        hasLength(1),
+      );
+      await draftBox.close();
+      draftBox = await Hive.openBox<String>(LocalItineraryDraftStore.boxName);
+      store = LocalItineraryDraftStore(box: draftBox, ownerId: 'test-tourist');
+      expect(
+        store
+            .readAcceptedItineraries()
+            .single
+            .recoveryHistory
+            .single['proposalId'],
+        'dsh-recovery:reject-1',
+      );
+    },
+  );
+
+  test(
+    'DSH approval atomically creates a new revision with recovery history',
+    () async {
+      final accepted = _acceptedQualifiedDraft();
+      await store.saveAcceptedItinerary(
+        accepted,
+        approvedAt: DateTime.utc(2026, 12, 10, 1),
+      );
+      final source = store.readAcceptedItineraries().single;
+      final decision = {
+        'proposalId': 'dsh-recovery:approve-1',
+        'status': 'approved',
+        'accountId': 'test-tourist',
+        'itineraryId': source.draft.id,
+        'sourceRevision': source.revision,
+        'feasibility': 'feasible',
+        'eligibleForApproval': true,
+        'evidenceRevalidated': true,
+        'authorizationConfirmed': true,
+        'requiredTouristAuthorizations': ['Review the proposal'],
+        'evidenceFingerprints': ['synthetic-fingerprint'],
+        'originalSchedule': {'dayCount': 2},
+        'proposedChanges': ['Synthetic schedule proposal'],
+      };
+      final approved = await store.recordDshRecoveryDecision(
+        acceptedRecordId: source.id,
+        expectedCurrentRevision: source.revision,
+        proposalId: 'dsh-recovery:approve-1',
+        decision: decision,
+        decidedAt: DateTime.utc(2026, 12, 10, 2),
+        approvedDraft: accepted,
+      );
+      expect(approved.revision, isNot(source.revision));
+      expect(approved.qualifiedResult['feasibility'], 'feasible');
+      expect(approved.recoveryHistory.single['status'], 'approved');
+      expect(
+        approved.recoveryHistory.single['resultingRevision'],
+        approved.revision,
+      );
+      expect(store.readAcceptedItineraries(), hasLength(2));
+      final duplicate = await store.recordDshRecoveryDecision(
+        acceptedRecordId: source.id,
+        expectedCurrentRevision: source.revision,
+        proposalId: 'dsh-recovery:approve-1',
+        decision: decision,
+        decidedAt: DateTime.utc(2026, 12, 10, 2),
+        approvedDraft: accepted,
+      );
+      expect(duplicate.revision, approved.revision);
+      expect(store.readAcceptedItineraries(), hasLength(2));
+      await draftBox.flush();
+      await draftBox.close();
+      draftBox = await Hive.openBox<String>(LocalItineraryDraftStore.boxName);
+      store = LocalItineraryDraftStore(box: draftBox, ownerId: 'test-tourist');
+      final restored = store.readAcceptedItineraries().first;
+      expect(restored.revision, approved.revision);
+      expect(restored.recoveryHistory, hasLength(1));
+      expect(
+        restored.recoveryHistory.single['proposalId'],
+        'dsh-recovery:approve-1',
+      );
+      expect(
+        restored.recoveryHistory.single['resultingRevision'],
+        approved.revision,
+      );
+    },
+  );
 
   test(
     'editing and saving replaces the same draft without losing stop metadata',

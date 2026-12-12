@@ -1,10 +1,15 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:samal_nav/models/destination_record.dart';
+import 'package:samal_nav/models/dsh_local_notification.dart';
 import 'package:samal_nav/screens/tourist_screens/favorite_page.dart';
 import 'package:samal_nav/screens/tourist_screens/home_page.dart';
 import 'package:samal_nav/screens/tourist_screens/map_page.dart';
 import 'package:samal_nav/services/tourist_favorites_repository.dart';
+import 'package:samal_nav/services/local_itinerary_draft_store.dart';
 
 const _destinationId = '20000000-0000-4000-8000-000000000001';
 
@@ -192,6 +197,93 @@ void main() {
     expect(find.text('Destinations are unavailable.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Home shows only persisted DSH notifications and marks them read',
+    (tester) async {
+      final setup = (await tester.runAsync(() async {
+        final directory = await Directory.systemTemp.createTemp(
+          'samal-home-dsh-notifications-',
+        );
+        Hive.init(directory.path);
+        final box = await Hive.openBox<String>(
+          LocalItineraryDraftStore.boxName,
+        );
+        final store = LocalItineraryDraftStore(
+          box: box,
+          ownerId: 'home-notification-tourist',
+        );
+        return (directory: directory, box: box, store: store);
+      }))!;
+      final directory = setup.directory;
+      final box = setup.box;
+      final store = setup.store;
+      const kind = DshLocalNotificationKind.reassessment;
+      const itineraryId = 'notification-trip';
+      const revision = 'revision-1';
+      const disruptionId = 'delay-leg-1';
+      final notice = DshLocalNotification(
+        id: DshLocalNotification.stableId(
+          accountId: 'home-notification-tourist',
+          itineraryId: itineraryId,
+          itineraryRevision: revision,
+          disruptionId: disruptionId,
+          disruptionVersion: 1,
+          kind: kind,
+        ),
+        accountId: 'home-notification-tourist',
+        itineraryId: itineraryId,
+        itineraryRevision: revision,
+        disruptionId: disruptionId,
+        disruptionVersion: 1,
+        evidenceFingerprint: 'synthetic-evidence-fingerprint',
+        kind: kind,
+        title: 'Delay reassessment completed',
+        message:
+            'A reported delay was assessed using the accepted route timing.',
+        source: 'Synthetic tourist report fixture',
+        createdAt: DateTime.utc(2026, 12, 12),
+      );
+      await tester.runAsync(() => store.saveDshNotification(notice));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: HomePage(
+              destinationLoader: () async => const [],
+              favoritesRepository: _FakeFavoritesRepository(),
+              localDraftStore: store,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('show_local_notifications')));
+      await tester.pumpAndSettle();
+      expect(find.text('On-device notifications'), findsOneWidget);
+      expect(find.text('Delay reassessment completed'), findsOneWidget);
+      expect(
+        find.textContaining(
+          'Background checks and push delivery are unavailable.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Synthetic tourist report fixture'),
+        findsOneWidget,
+      );
+
+      await tester.runAsync(() => store.markDshNotificationRead(notice.id));
+      expect(store.readDshNotifications().single.isRead, isTrue);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async {
+        await box.close();
+        await Hive.close();
+        await directory.delete(recursive: true);
+      });
+    },
+  );
 
   testWidgets('Favorites empty state does not invent saved destinations', (
     tester,

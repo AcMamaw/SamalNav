@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -11,24 +12,30 @@ import 'package:samal_nav/algorithms/cars_rating_budget_time_recommendation_adap
 import 'package:samal_nav/algorithms/cars_travel_assessment.dart';
 import 'package:samal_nav/algorithms/prepared_moga_route_input.dart';
 import 'package:samal_nav/algorithms/cars_weather_osrm_evidence_adapter.dart';
+import 'package:samal_nav/algorithms/dynamic_self_healing_assessments.dart';
 import 'package:samal_nav/algorithms/qualified_moga_extension_route_refresher.dart';
 import 'package:samal_nav/algorithms/qualified_moga_optimizer.dart';
 import 'package:samal_nav/algorithms/qualified_moga_workflow_service.dart';
+import 'package:samal_nav/algorithms/dynamic_self_healing_disruption_evidence.dart';
+import 'package:samal_nav/algorithms/dynamic_self_healing_recovery_orchestrator.dart';
 import 'package:samal_nav/algorithms/reservation_aware_moga_scheduler.dart';
 import 'package:samal_nav/models/cars_models.dart';
 import 'package:samal_nav/models/destination_record.dart';
+import 'package:samal_nav/models/dsh_local_notification.dart';
 import 'package:samal_nav/models/draft_persistence_status.dart';
 import 'package:samal_nav/models/itinerary_draft.dart';
 import 'package:samal_nav/models/pre_booked_reservation.dart';
 import 'package:samal_nav/models/tourism_circuit.dart';
 import 'package:samal_nav/screens/tourist_screens/circuit_based_planning_page.dart';
 import 'package:samal_nav/screens/tourist_screens/local_accepted_itinerary_review_page.dart';
+import 'package:samal_nav/screens/tourist_screens/home_page.dart';
 import 'package:samal_nav/screens/tourist_screens/plan_page.dart';
 import 'package:samal_nav/screens/tourist_screens/system_generated_draft_review_page.dart';
 import 'package:samal_nav/screens/tourist_screens/system_generated_planning_page.dart';
 import 'package:samal_nav/services/cars_recommendation_provider.dart';
 import 'package:samal_nav/services/tourism_circuit_repository.dart';
 import 'package:samal_nav/services/tourist_planning_profile_service.dart';
+import 'package:samal_nav/services/tourist_favorites_repository.dart';
 import 'package:samal_nav/services/local_itinerary_draft_store.dart';
 import 'package:samal_nav/services/tourist_account_lifecycle.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -245,6 +252,646 @@ void main() {
     if (Hive.isBoxOpen(LocalItineraryDraftStore.boxName)) await Hive.close();
     await localStoreDirectory.delete(recursive: true);
   });
+
+  testWidgets(
+    'tourist reports a same-segment delay in accepted itinerary review',
+    (tester) async {
+      tester.view.physicalSize = const Size(1000, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final destination = _lifecycleDestination(
+        id: _b,
+        name: 'Synthetic downstream stop',
+        latitude: 7.2,
+        longitude: 125.8,
+      );
+      var accepted = ItineraryDraft(
+        id: 'dsh-delay-report-itinerary',
+        method: PlanningMethod.manualSelection,
+        stage: DraftStage.itineraryReview,
+        createdAt: _assessedAt,
+        updatedAt: _assessedAt,
+        trip: _trip(),
+        stops: [
+          DraftStop(
+            destinationId: _b,
+            destination: DestinationDisplaySnapshot.fromRecord(destination),
+            selectionOrder: 0,
+            assignedDay: 1,
+            provenance: {const StopProvenance.manual()},
+          ),
+        ],
+      );
+      final candidate = QualifiedMogaCandidate(
+        destinationIdsByDay: const {
+          1: [_b],
+        },
+        objectives: const MogaObjectiveVector(
+          totalDistanceKm: 1,
+          totalTravelMinutes: 30,
+          dailyWorkloadUtilizationVariance: 0,
+          workloadVarianceApplicable: true,
+        ),
+        feasibility: MogaFeasibility.feasible,
+        days: [
+          QualifiedMogaDaySchedule(
+            dayNumber: 1,
+            itineraryDate: DateTime(2026, 12, 10),
+            destinationIds: [_b],
+            travelDistanceKm: 1,
+            travelMinutes: 30,
+            visitMinutes: 10,
+            flexibleVisitMinutes: 10,
+            protectedServiceMinutes: 0,
+            requiredWaitingMinutes: 0,
+            scheduledWorkloadMinutes: 40,
+            availableCapacityMinutes: 240,
+            remainingCapacityMinutes: 200,
+            utilization: 40 / 240,
+            stops: [],
+            routeLegs: [],
+            operatingHoursEvidence: {},
+            diagnostics: [],
+          ),
+        ],
+        constraints: const [],
+        paretoFront: 0,
+      );
+      final result = QualifiedMogaOptimizationResult(
+        itineraryDraftId: accepted.id,
+        planningMethod: accepted.method,
+        selectedDestinationIds: const [_b],
+        preservedPreBookedSnapshots: const [],
+        feasibility: MogaFeasibility.feasible,
+        selectedFeasibleCandidate: candidate,
+        reviewableIndeterminateCandidate: null,
+        evaluatedCandidates: [candidate],
+        feasibleParetoFront: [candidate],
+        selectionPolicy: 'synthetic local fixture',
+        searchLimitation:
+            'No provider evidence is used by this widget fixture.',
+        populationSize: 1,
+        generations: 0,
+        randomSeed: 1,
+        routeProviderIdentifier: 'synthetic-route-fixture',
+        preparedRouteCount: 1,
+      );
+      accepted = ItineraryDraft(
+        id: accepted.id,
+        method: accepted.method,
+        stage: accepted.stage,
+        createdAt: accepted.createdAt,
+        updatedAt: accepted.updatedAt,
+        trip: accepted.trip,
+        stops: accepted.stops,
+        optimizationResult: result,
+      );
+      await tester.runAsync(() => localStore.saveAcceptedItinerary(accepted));
+      final recordId = localStore.readAcceptedItineraries().single.id;
+      final key = 'accepted:$recordId';
+      final payload =
+          jsonDecode(localStoreBox.get(key)!) as Map<String, dynamic>;
+      final qualifiedResult =
+          payload['qualifiedResult'] as Map<String, dynamic>;
+      final selectedCandidate =
+          qualifiedResult['selectedCandidate'] as Map<String, dynamic>;
+      final days = selectedCandidate['days'] as List<dynamic>;
+      final firstDay = days.single as Map<String, dynamic>;
+      firstDay['routeLegs'] = [
+        {
+          'identity': 'synthetic-directed-leg-A-B',
+          'from': 'endpoint-A',
+          'to': 'endpoint-B',
+          'status': 'qualified',
+          'durationMinutes': 30,
+        },
+      ];
+      firstDay['stops'] = [
+        {
+          'destinationId': _b,
+          'arrivalMinute': 570,
+          'visitStartMinute': 570,
+          'visitEndMinute': 580,
+        },
+      ];
+      await tester.runAsync(() => localStoreBox.put(key, jsonEncode(payload)));
+      final acceptedRecord = localStore.readAcceptedItinerary(recordId)!;
+      final notificationRepository = _MemoryNotificationOverlayRepository(
+        localStore,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LocalAcceptedItineraryReviewPage(
+            record: acceptedRecord,
+            localDraftStore: notificationRepository,
+          ),
+        ),
+      );
+      final reportButton = find.byKey(const Key('report_travel_delay'));
+      final weatherButton = tester.widget<OutlinedButton>(
+        find.byKey(const Key('reassess_weather')),
+      );
+      expect(weatherButton.onPressed, isNull);
+      expect(
+        find.textContaining('no qualified policy/provider'),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(reportButton);
+      await tester.tap(reportButton);
+      for (var frame = 0; frame < 6; frame++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.enterText(
+        find.byKey(const Key('dsh_actual_elapsed_minutes')),
+        '45',
+      );
+      await tester.enterText(
+        find.byKey(const Key('dsh_remaining_travel_minutes')),
+        '90',
+      );
+      final remainingBasis = find.byKey(
+        const Key('dsh_remaining_basis_confirmed'),
+      );
+      await tester.ensureVisible(remainingBasis);
+      await tester.tap(remainingBasis);
+      await tester.ensureVisible(find.byKey(const Key('submit_tourist_delay')));
+      await tester.tap(find.byKey(const Key('submit_tourist_delay')));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 250)),
+      );
+      for (var frame = 0; frame < 8; frame++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      final restored = localStore.readAcceptedItineraries().single;
+      expect(restored.revision, acceptedRecord.revision);
+      expect(restored.draft.stops.single.destinationId, _b);
+      expect(restored.recoveryHistory, hasLength(1));
+      expect(restored.recoveryHistory.single['status'], 'advisory');
+      expect(restored.recoveryHistory.single['score'], closeTo(1 / 6, 1e-12));
+      expect(find.textContaining('advisoryEtaOnly'), findsOneWidget);
+      expect(find.textContaining('not externally verified'), findsOneWidget);
+      final notices = notificationRepository.readDshNotifications();
+      expect(notices, hasLength(1));
+      expect(notices.single.kind, DshLocalNotificationKind.reassessment);
+      expect(notices.single.itineraryRevision, acceptedRecord.revision);
+      expect(
+        notices.single.source,
+        'Tourist-reported; not externally verified',
+      );
+      expect(notices.single.isRead, isFalse);
+      expect(notices.single.evidenceFingerprint, isNotEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => localStoreBox.flush());
+    },
+  );
+
+  testWidgets(
+    'active-app resume invokes only the injected weather reassessment',
+    (tester) async {
+      _registerHiveCleanup(tester);
+      final setup = await _createConnectedDshAcceptedRecord(tester, localStore);
+      final notificationRepository = _MemoryNotificationOverlayRepository(
+        localStore,
+      );
+      var calls = 0;
+      DshAcceptedItineraryContext? receivedContext;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LocalAcceptedItineraryReviewPage(
+            record: setup.record,
+            localDraftStore: notificationRepository,
+            reassessWeather: (context) async {
+              calls++;
+              receivedContext = context;
+              return null;
+            },
+          ),
+        ),
+      );
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(calls, 1);
+      expect(receivedContext?.accountId, 'restoration-tourist');
+      expect(receivedContext?.itineraryId, setup.record.draft.id);
+      expect(receivedContext?.revision, setup.record.revision);
+      expect(
+        find.text('Weather reassessment returned no current qualified result.'),
+        findsOneWidget,
+      );
+      expect(notificationRepository.readDshNotifications(), isEmpty);
+    },
+  );
+
+  testWidgets('qualified DSH proposal is reviewed and explicitly approved once', (
+    tester,
+  ) async {
+    _registerHiveCleanup(tester);
+    tester.view.physicalSize = const Size(1600, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final setup = await _createConnectedDshAcceptedRecord(tester, localStore);
+    final notificationRepository = _MemoryNotificationOverlayRepository(
+      localStore,
+    );
+    var revalidationCalls = 0;
+    final revalidated = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LocalAcceptedItineraryReviewPage(
+          record: setup.record,
+          localDraftStore: notificationRepository,
+          qualifiedWorkflow: setup.workflow,
+          dshRecoveryOptimizationPlanFactory: _ConnectedDshPlanFactory(),
+          revalidateDshProposal: (proposal, context) async {
+            revalidationCalls++;
+            revalidated.add(proposal.proposalId);
+            expect(context.revision, setup.record.revision);
+            return true;
+          },
+        ),
+      ),
+    );
+    await _submitConnectedSevereDelay(tester);
+
+    final proposalCard = find.byKey(const Key('dsh_recovery_proposal_review'));
+    expect(proposalCard, findsOneWidget);
+    expect(find.text('Feasibility: feasible'), findsOneWidget);
+    expect(find.text('Original Day 1: $_b'), findsOneWidget);
+    expect(find.text('Proposed Day 1: $_b'), findsOneWidget);
+    // Independent fixture arithmetic: 09:00 start + 10 min route,
+    // then 10 min visit = 09:20 completion and 20 min workload.
+    expect(find.textContaining('Original travel: 10.0 min'), findsOneWidget);
+    expect(find.textContaining('Proposed travel: 10.0 min'), findsOneWidget);
+    expect(
+      localStore.readAcceptedItinerary(setup.record.id)!.revision,
+      setup.record.revision,
+    );
+    expect(
+      localStore.readAcceptedItinerary(setup.record.id)!.recoveryHistory,
+      isEmpty,
+    );
+    final approval = find.byKey(const Key('approve_dsh_recovery'));
+    expect(tester.widget<FilledButton>(approval).onPressed, isNull);
+
+    final acknowledgements = find.descendant(
+      of: proposalCard,
+      matching: find.byType(CheckboxListTile),
+    );
+    expect(acknowledgements, findsNWidgets(2));
+    for (var index = 0; index < 2; index++) {
+      await tester.ensureVisible(acknowledgements.at(index));
+      await tester.tap(acknowledgements.at(index));
+      await tester.pump();
+      if (index == 0) {
+        expect(tester.widget<FilledButton>(approval).onPressed, isNull);
+      }
+    }
+    expect(tester.widget<FilledButton>(approval).onPressed, isNotNull);
+    await tester.ensureVisible(approval);
+    await tester.tap(approval);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    for (var frame = 0; frame < 6; frame++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    expect(revalidationCalls, 1);
+    expect(revalidated, hasLength(1));
+    expect(find.byKey(const Key('dsh_recovery_proposal_review')), findsNothing);
+    final updated = localStore.readAcceptedItineraries().singleWhere(
+      (item) => item.revision != setup.record.revision,
+    );
+    expect(updated.acceptedAt.isAfter(setup.record.acceptedAt), isTrue);
+    expect(updated.revision, isNot(setup.record.revision));
+    expect(
+      updated.draft.stops.map((item) => item.destinationId),
+      setup.record.draft.stops.map((item) => item.destinationId),
+    );
+    expect(updated.draft.completedStops, setup.record.draft.completedStops);
+    expect(
+      updated.draft.preBookedReservations,
+      setup.record.draft.preBookedReservations,
+    );
+    expect(updated.recoveryHistory, hasLength(1));
+    expect(updated.recoveryHistory.single['status'], 'approved');
+    expect(updated.recoveryHistory.single['evidenceRevalidated'], isTrue);
+    expect(updated.recoveryHistory.single['authorizationConfirmed'], isTrue);
+    expect(
+      updated.recoveryHistory.single['resultingRevision'],
+      updated.revision,
+    );
+    expect(updated.qualifiedResult['feasibility'], 'feasible');
+    expect(
+      notificationRepository.readDshNotifications().where(
+        (notice) => notice.kind == DshLocalNotificationKind.approved,
+      ),
+      hasLength(1),
+    );
+    final acceptedCandidate =
+        updated.qualifiedResult['selectedCandidate'] as Map<String, dynamic>;
+    final acceptedDay =
+        (acceptedCandidate['days'] as List).single as Map<String, dynamic>;
+    expect(acceptedDay['scheduledWorkloadMinutes'], 20);
+    expect(
+      localStore.readAcceptedItinerary(setup.record.id)!.revision,
+      setup.record.revision,
+      reason:
+          'The prior accepted revision remains an unchanged historical record.',
+    );
+    expect(
+      updated.recoveryHistory.where(
+        (event) => event['proposalId'] == revalidated.single,
+      ),
+      hasLength(1),
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(() => localStoreBox.flush());
+  });
+
+  testWidgets(
+    'a stale local DSH notification opens the current itinerary without restoring approval',
+    (tester) async {
+      _registerHiveCleanup(tester);
+      tester.view.physicalSize = const Size(1000, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final setup = await _createConnectedDshAcceptedRecord(tester, localStore);
+      final notificationRepository = _MemoryNotificationOverlayRepository(
+        localStore,
+      );
+      const kind = DshLocalNotificationKind.proposalAvailable;
+      final staleRevision = '${setup.record.revision}:older';
+      final notification = DshLocalNotification(
+        id: DshLocalNotification.stableId(
+          accountId: 'restoration-tourist',
+          itineraryId: setup.record.draft.id,
+          itineraryRevision: staleRevision,
+          disruptionId: 'delay:connected-leg',
+          disruptionVersion: 1,
+          kind: kind,
+          proposalId: 'session-only-proposal',
+        ),
+        accountId: 'restoration-tourist',
+        itineraryId: setup.record.draft.id,
+        itineraryRevision: staleRevision,
+        disruptionId: 'delay:connected-leg',
+        disruptionVersion: 1,
+        evidenceFingerprint: 'synthetic-stale-notification-fixture',
+        kind: kind,
+        title: 'Recovery proposal available',
+        message: 'Session-only proposal notice fixture.',
+        source: 'Synthetic controlled test evidence',
+        createdAt: DateTime.utc(2026, 12, 12),
+        proposalId: 'session-only-proposal',
+      );
+      await notificationRepository.saveDshNotification(notification);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: HomePage(
+              destinationLoader: () async => const [],
+              favoritesRepository: _ConnectedEmptyFavoritesRepository(),
+              localDraftStore: notificationRepository,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('show_local_notifications')));
+      await tester.pumpAndSettle();
+      expect(find.text('Recovery proposal available'), findsOneWidget);
+      expect(
+        find.textContaining('This notice refers to an older revision.'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('this notice cannot approve it'),
+        findsOneWidget,
+      );
+      final noticeTile = find.byKey(
+        Key('dsh_local_notification_${notification.id}'),
+      );
+      await tester.ensureVisible(noticeTile);
+      await tester.tap(noticeTile);
+      await tester.pumpAndSettle();
+      expect(
+        notificationRepository.readDshNotifications().single.isRead,
+        isTrue,
+      );
+      expect(find.text('Accepted itinerary'), findsOneWidget);
+      expect(find.byKey(const Key('approve_dsh_recovery')), findsNothing);
+      expect(
+        localStore.readAcceptedItinerary(setup.record.id)!.revision,
+        setup.record.revision,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'DSH approval revalidation failure retains itinerary and requires fresh review',
+    (tester) async {
+      _registerHiveCleanup(tester);
+      tester.view.physicalSize = const Size(1600, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final setup = await _createConnectedDshAcceptedRecord(tester, localStore);
+      final notificationRepository = _MemoryNotificationOverlayRepository(
+        localStore,
+      );
+      var revalidationCalls = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LocalAcceptedItineraryReviewPage(
+            record: setup.record,
+            localDraftStore: notificationRepository,
+            qualifiedWorkflow: setup.workflow,
+            dshRecoveryOptimizationPlanFactory: _ConnectedDshPlanFactory(),
+            revalidateDshProposal: (_, context) async {
+              revalidationCalls++;
+              expect(context.revision, setup.record.revision);
+              return false;
+            },
+          ),
+        ),
+      );
+      await _submitConnectedSevereDelay(tester, actualMinutes: '20');
+      final firstProposal = tester
+          .widgetList<Text>(
+            find.descendant(
+              of: find.byKey(const Key('dsh_recovery_proposal_review')),
+              matching: find.byType(Text),
+            ),
+          )
+          .firstWhere((item) => item.data!.startsWith('Proposal: '))
+          .data!;
+      await _acknowledgeConnectedDshProposal(tester);
+      final approval = find.byKey(const Key('approve_dsh_recovery'));
+      await tester.ensureVisible(approval);
+      await tester.tap(approval);
+      for (var frame = 0; frame < 8; frame++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(
+        find.textContaining(
+          'Current proposal evidence could not be requalified.',
+        ),
+        findsOneWidget,
+      );
+      expect(revalidationCalls, 1);
+      final unchanged = localStore.readAcceptedItinerary(setup.record.id)!;
+      expect(unchanged.revision, setup.record.revision);
+      expect(unchanged.recoveryHistory, isEmpty);
+
+      await tester.tap(approval);
+      for (var frame = 0; frame < 8; frame++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(revalidationCalls, 2);
+      expect(
+        localStore.readAcceptedItinerary(setup.record.id)!.revision,
+        setup.record.revision,
+      );
+      expect(
+        localStore.readAcceptedItinerary(setup.record.id)!.recoveryHistory,
+        isEmpty,
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LocalAcceptedItineraryReviewPage(
+            record: localStore.readAcceptedItinerary(setup.record.id)!,
+            localDraftStore: notificationRepository,
+            qualifiedWorkflow: setup.workflow,
+            dshRecoveryOptimizationPlanFactory: _ConnectedDshPlanFactory(),
+            revalidateDshProposal: (_, context) async {
+              revalidationCalls++;
+              expect(context.revision, setup.record.revision);
+              return false;
+            },
+          ),
+        ),
+      );
+      await _submitConnectedSevereDelay(tester, actualMinutes: '21');
+      final replacementProposal = tester
+          .widgetList<Text>(
+            find.descendant(
+              of: find.byKey(const Key('dsh_recovery_proposal_review')),
+              matching: find.byType(Text),
+            ),
+          )
+          .firstWhere((item) => item.data!.startsWith('Proposal: '))
+          .data!;
+      expect(replacementProposal, isNot(firstProposal));
+      expect(
+        localStore.readAcceptedItinerary(setup.record.id)!.revision,
+        setup.record.revision,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'pending DSH approval is discarded when tourist account switches',
+    (tester) async {
+      _registerHiveCleanup(tester);
+      tester.view.physicalSize = const Size(1600, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final setup = await _createConnectedDshAcceptedRecord(tester, localStore);
+      final touristBStore = LocalItineraryDraftStore(
+        box: localStoreBox,
+        ownerId: _a,
+      );
+      final touristBSetup = await _createConnectedDshAcceptedRecord(
+        tester,
+        touristBStore,
+        itineraryId: 'connected-dsh-tourist-b-itinerary',
+      );
+      final notificationRepository = _MemoryNotificationOverlayRepository(
+        localStore,
+      );
+      final lifecycle = _MutableTouristAccountLifecycle('restoration-tourist');
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await lifecycle.close();
+      });
+      final revalidationStarted = Completer<void>();
+      final releaseRevalidation = Completer<bool>();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LocalAcceptedItineraryReviewPage(
+            record: setup.record,
+            localDraftStore: notificationRepository,
+            accountLifecycle: lifecycle.lifecycle,
+            qualifiedWorkflow: setup.workflow,
+            dshRecoveryOptimizationPlanFactory: _ConnectedDshPlanFactory(),
+            revalidateDshProposal: (_, context) {
+              expect(context.accountId, 'restoration-tourist');
+              if (!revalidationStarted.isCompleted) {
+                revalidationStarted.complete();
+              }
+              return releaseRevalidation.future;
+            },
+          ),
+        ),
+      );
+      await _submitConnectedSevereDelay(tester);
+      await _acknowledgeConnectedDshProposal(tester);
+      await tester.ensureVisible(find.byKey(const Key('approve_dsh_recovery')));
+      await tester.tap(find.byKey(const Key('approve_dsh_recovery')));
+      await tester.pump();
+      await tester.runAsync(() => revalidationStarted.future);
+      lifecycle.switchTo(_a);
+      await tester.pump();
+      expect(find.text('Itinerary access paused'), findsOneWidget);
+      releaseRevalidation.complete(true);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      for (var frame = 0; frame < 6; frame++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      final touristBUnchanged = touristBStore.readAcceptedItinerary(
+        touristBSetup.record.id,
+      )!;
+      expect(touristBUnchanged.revision, touristBSetup.record.revision);
+      expect(touristBUnchanged.recoveryHistory, isEmpty);
+      expect(touristBStore.readAcceptedItinerary(setup.record.id), isNull);
+      final unchanged = localStore.readAcceptedItinerary(setup.record.id)!;
+      expect(unchanged.revision, setup.record.revision);
+      expect(unchanged.recoveryHistory, isEmpty);
+
+      lifecycle.switchTo('restoration-tourist');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LocalAcceptedItineraryReviewPage(
+            record: localStore.readAcceptedItinerary(setup.record.id)!,
+            localDraftStore: localStore,
+            accountLifecycle: lifecycle.lifecycle,
+          ),
+        ),
+      );
+      expect(find.text('Revision: ${setup.record.revision}'), findsOneWidget);
+      expect(
+        localStore.readAcceptedItinerary(setup.record.id)!.recoveryHistory,
+        isEmpty,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('tourist completion report persists on the accepted itinerary', (
     tester,
@@ -3174,6 +3821,144 @@ void main() {
   });
 }
 
+class _ConnectedDshSetup {
+  const _ConnectedDshSetup({required this.record, required this.workflow});
+
+  final LocalAcceptedItineraryRecord record;
+  final QualifiedMogaWorkflowService workflow;
+}
+
+Future<_ConnectedDshSetup> _createConnectedDshAcceptedRecord(
+  WidgetTester tester,
+  LocalItineraryDraftRepository store, {
+  String itineraryId = 'connected-dsh-approval-itinerary',
+}) async {
+  final destination = _lifecycleDestination(
+    id: _b,
+    name: 'Synthetic DSH downstream stop',
+    latitude: 7.2,
+    longitude: 125.8,
+  );
+  final draft = ItineraryDraft(
+    id: itineraryId,
+    method: PlanningMethod.manualSelection,
+    stage: DraftStage.itineraryReview,
+    createdAt: _assessedAt,
+    updatedAt: _assessedAt,
+    trip: _trip(),
+    stops: [
+      DraftStop(
+        destinationId: _b,
+        destination: DestinationDisplaySnapshot.fromRecord(destination),
+        selectionOrder: 0,
+        assignedDay: 1,
+        provenance: {const StopProvenance.manual()},
+      ),
+    ],
+  );
+  final workflow = _workflow(<String>[]);
+  final result = await tester.runAsync(() => workflow.optimize(draft));
+  if (result == null || result.feasibility != MogaFeasibility.feasible) {
+    throw StateError('Synthetic connected DSH baseline must be Feasible.');
+  }
+  final accepted = ItineraryDraft(
+    id: draft.id,
+    method: draft.method,
+    stage: draft.stage,
+    createdAt: draft.createdAt,
+    updatedAt: draft.updatedAt,
+    trip: draft.trip,
+    stops: draft.stops,
+    optimizationResult: result,
+  );
+  await tester.runAsync(
+    () => store.saveAcceptedItinerary(accepted, approvedAt: _assessedAt),
+  );
+  final record = store.readAcceptedItineraries().single;
+  return _ConnectedDshSetup(record: record, workflow: workflow);
+}
+
+Future<void> _submitConnectedSevereDelay(
+  WidgetTester tester, {
+  String actualMinutes = '20',
+}) async {
+  final report = find.byKey(const Key('report_travel_delay'));
+  await tester.ensureVisible(report);
+  await tester.tap(report);
+  for (var frame = 0; frame < 4; frame++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+  await tester.enterText(
+    find.byKey(const Key('dsh_actual_elapsed_minutes')),
+    actualMinutes,
+  );
+  await tester.enterText(
+    find.byKey(const Key('dsh_remaining_travel_minutes')),
+    '10',
+  );
+  final basis = find.byKey(const Key('dsh_remaining_basis_confirmed'));
+  await tester.ensureVisible(basis);
+  await tester.tap(basis);
+  await tester.pump();
+  final submit = find.byKey(const Key('submit_tourist_delay'));
+  await tester.ensureVisible(submit);
+  await tester.tap(submit);
+  await tester.runAsync(
+    () => Future<void>.delayed(const Duration(milliseconds: 100)),
+  );
+  for (var frame = 0; frame < 8; frame++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+Future<void> _acknowledgeConnectedDshProposal(WidgetTester tester) async {
+  final proposal = find.byKey(const Key('dsh_recovery_proposal_review'));
+  final acknowledgements = find.descendant(
+    of: proposal,
+    matching: find.byType(CheckboxListTile),
+  );
+  for (
+    var index = 0;
+    index < tester.widgetList(acknowledgements).length;
+    index++
+  ) {
+    final item = acknowledgements.at(index);
+    await tester.ensureVisible(item);
+    if (!tester.widget<CheckboxListTile>(item).value!) {
+      await tester.tap(item);
+      await tester.pump();
+    }
+  }
+}
+
+class _ConnectedDshPlanFactory implements DshRecoveryOptimizationPlanFactory {
+  @override
+  Future<DshRecoveryOptimizationPlan?> create({
+    required DshAcceptedItineraryContext context,
+    required List<DshRecoverySignal> signals,
+    required Set<String> affectedStopIds,
+    required Set<String> affectedSegmentIds,
+    required Set<int> affectedDays,
+  }) async => DshRecoveryOptimizationPlan(
+    policyId: 'synthetic-connected-dsh-plan',
+    sourceRevision: context.revision,
+    optimizationDraft: context.record.draft,
+    originEvidenceIdentity: 'synthetic-reviewed-origin',
+    affectedStopIds: affectedStopIds,
+    affectedSegmentIds: affectedSegmentIds,
+    affectedDays: affectedDays,
+    evidenceFingerprints: const ['synthetic-current-recovery-context'],
+    evidenceProvenance: [
+      DshEvidenceProvenance(
+        source: 'synthetic controlled integration fixture',
+        reference: 'connected-dsh:${context.itineraryId}',
+        observedAt: signals.first.identity.observedAt ?? _assessedAt,
+      ),
+    ],
+    scopeComplete: true,
+  );
+}
+
 class _RecordingNavigatorObserver extends NavigatorObserver {
   final List<String> events;
   _RecordingNavigatorObserver(this.events);
@@ -3896,6 +4681,7 @@ class _MemoryLocalItineraryRepository implements LocalItineraryDraftRepository {
   final String? Function()? activeOwnerId;
   final Map<String, ItineraryDraft> _drafts = {};
   final Map<String, LocalAcceptedItineraryRecord> _acceptedByRevision = {};
+  final Map<String, DshLocalNotification> _dshNotifications = {};
 
   _MemoryLocalItineraryRepository({required this.ownerId, this.activeOwnerId});
 
@@ -3970,6 +4756,93 @@ class _MemoryLocalItineraryRepository implements LocalItineraryDraftRepository {
   }
 
   @override
+  Future<DshLocalNotification> saveDshNotification(
+    DshLocalNotification notification,
+  ) async {
+    _requireActiveOwner();
+    if (notification.accountId != ownerId) {
+      throw StateError('Notification belongs to another account.');
+    }
+    final previous = _dshNotifications[notification.id];
+    final saved = previous?.isRead == true && notification.readAt == null
+        ? notification.copyWith(readAt: previous!.readAt)
+        : notification;
+    _dshNotifications[notification.id] = saved;
+    return saved;
+  }
+
+  @override
+  List<DshLocalNotification> readDshNotifications() => _isActive
+      ? List.unmodifiable(
+          _dshNotifications.values.toList()
+            ..sort((a, b) => b.createdAt.compareTo(a.createdAt)),
+        )
+      : const [];
+
+  @override
+  Future<DshLocalNotification> markDshNotificationRead(
+    String notificationId,
+  ) async {
+    _requireActiveOwner();
+    final notification = _dshNotifications[notificationId];
+    if (notification == null || notification.accountId != ownerId) {
+      throw StateError('Notification is unavailable for the active account.');
+    }
+    final read = notification.copyWith(readAt: DateTime.now().toUtc());
+    _dshNotifications[notificationId] = read;
+    return read;
+  }
+
+  @override
+  Future<LocalAcceptedItineraryRecord> recordDshRecoveryDecision({
+    required String acceptedRecordId,
+    required String expectedCurrentRevision,
+    required String proposalId,
+    required Map<String, Object?> decision,
+    required DateTime decidedAt,
+    ItineraryDraft? approvedDraft,
+  }) async {
+    _requireActiveOwner();
+    final current = readAcceptedItinerary(acceptedRecordId);
+    if (current == null || current.revision != expectedCurrentRevision) {
+      throw StateError('Accepted itinerary revision is stale.');
+    }
+    if (current.recoveryHistory.any(
+      (event) => event['proposalId'] == proposalId,
+    )) {
+      return current;
+    }
+    final history = [...current.recoveryHistory, decision];
+    if (decision['status'] == 'approved') {
+      if (approvedDraft == null) throw StateError('Approved draft required.');
+      final result =
+          approvedDraft.optimizationResult as QualifiedMogaOptimizationResult;
+      final record = LocalAcceptedItineraryRecord(
+        draft: approvedDraft,
+        acceptedAt: decidedAt.toUtc(),
+        revision: approvedDraft.updatedAt.toUtc().toIso8601String(),
+        qualifiedResult: {
+          'feasibility': result.feasibility.name,
+          'selectedCandidate':
+              result.selectedFeasibleCandidate?.destinationIdsByDay,
+        },
+        recoveryHistory: history,
+      );
+      _acceptedByRevision[record.id] = record;
+      return record;
+    }
+    final record = LocalAcceptedItineraryRecord(
+      draft: current.draft,
+      acceptedAt: current.acceptedAt,
+      revision: current.revision,
+      qualifiedResult: current.qualifiedResult,
+      recoveryHistory: history,
+    );
+    _acceptedByRevision[record.id] = record;
+    return record;
+  }
+
+  @override
   Future<LocalAcceptedItineraryRecord> recordAcceptedStopCompletion({
     required String acceptedRecordId,
     required String destinationId,
@@ -3994,10 +4867,133 @@ class _MemoryLocalItineraryRepository implements LocalItineraryDraftRepository {
       acceptedAt: record.acceptedAt,
       revision: record.revision,
       qualifiedResult: record.qualifiedResult,
+      recoveryHistory: record.recoveryHistory,
     );
     _acceptedByRevision['${completedDraft.id}:${record.revision}'] = updated;
     return updated;
   }
+}
+
+/// Keeps widget-run notification writes in memory while accepted itinerary
+/// decisions continue through the real local Hive repository. Hive persistence
+/// and reopen behavior are covered by LocalItineraryDraftStore tests.
+class _MemoryNotificationOverlayRepository
+    implements LocalItineraryDraftRepository {
+  _MemoryNotificationOverlayRepository(this.delegate);
+
+  final LocalItineraryDraftRepository delegate;
+  final Map<String, DshLocalNotification> _notifications = {};
+
+  @override
+  String? get ownerId => delegate.ownerId;
+
+  @override
+  Future<DraftPersistenceStatus> saveDraft(
+    ItineraryDraft draft, {
+    DateTime? savedAt,
+  }) => delegate.saveDraft(draft, savedAt: savedAt);
+
+  @override
+  ItineraryDraft? readDraft(String draftId) => delegate.readDraft(draftId);
+
+  @override
+  Future<void> saveAcceptedItinerary(
+    ItineraryDraft accepted, {
+    DateTime? approvedAt,
+    String? expectedCurrentRevision,
+  }) => delegate.saveAcceptedItinerary(
+    accepted,
+    approvedAt: approvedAt,
+    expectedCurrentRevision: expectedCurrentRevision,
+  );
+
+  @override
+  List<LocalAcceptedItineraryRecord> readAcceptedItineraries() =>
+      delegate.readAcceptedItineraries();
+
+  @override
+  LocalAcceptedItineraryRecord? readAcceptedItinerary(String recordId) =>
+      delegate.readAcceptedItinerary(recordId);
+
+  @override
+  Future<LocalAcceptedItineraryRecord> recordDshRecoveryDecision({
+    required String acceptedRecordId,
+    required String expectedCurrentRevision,
+    required String proposalId,
+    required Map<String, Object?> decision,
+    required DateTime decidedAt,
+    ItineraryDraft? approvedDraft,
+  }) => delegate.recordDshRecoveryDecision(
+    acceptedRecordId: acceptedRecordId,
+    expectedCurrentRevision: expectedCurrentRevision,
+    proposalId: proposalId,
+    decision: decision,
+    decidedAt: decidedAt,
+    approvedDraft: approvedDraft,
+  );
+
+  @override
+  Future<LocalAcceptedItineraryRecord> recordAcceptedStopCompletion({
+    required String acceptedRecordId,
+    required String destinationId,
+    required int assignedDay,
+    required DateTime actualStartedAt,
+    required DateTime actualCompletedAt,
+    DateTime? recordedAt,
+  }) => delegate.recordAcceptedStopCompletion(
+    acceptedRecordId: acceptedRecordId,
+    destinationId: destinationId,
+    assignedDay: assignedDay,
+    actualStartedAt: actualStartedAt,
+    actualCompletedAt: actualCompletedAt,
+    recordedAt: recordedAt,
+  );
+
+  @override
+  Future<DshLocalNotification> saveDshNotification(
+    DshLocalNotification notification,
+  ) async {
+    if (notification.accountId != ownerId) {
+      throw StateError('Notification belongs to another account.');
+    }
+    final prior = _notifications[notification.id];
+    final saved = prior?.isRead == true && notification.readAt == null
+        ? notification.copyWith(readAt: prior!.readAt)
+        : notification;
+    _notifications[notification.id] = saved;
+    return saved;
+  }
+
+  @override
+  List<DshLocalNotification> readDshNotifications() => List.unmodifiable(
+    _notifications.values.toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt)),
+  );
+
+  @override
+  Future<DshLocalNotification> markDshNotificationRead(
+    String notificationId,
+  ) async {
+    final prior = _notifications[notificationId];
+    if (prior == null) throw StateError('Notification is unavailable.');
+    final read = prior.copyWith(readAt: DateTime.now().toUtc());
+    _notifications[notificationId] = read;
+    return read;
+  }
+}
+
+class _ConnectedEmptyFavoritesRepository implements TouristFavoritesRepository {
+  @override
+  String? get authenticatedUserId => 'restoration-tourist';
+
+  @override
+  Future<List<TouristFavorite>> fetchCurrentUserFavorites() async => const [];
+
+  @override
+  Future<void> add(DestinationRecord destination) async {}
+
+  @override
+  Future<void> remove(String destinationId) async {}
 }
 
 class _RecordingOptimizer extends QualifiedMogaOptimizer {

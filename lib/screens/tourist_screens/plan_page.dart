@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../../theme/palette.dart';
 import '../../algorithms/moga_engine.dart';
 import '../../algorithms/qualified_moga_workflow_service.dart';
+import '../../algorithms/dynamic_self_healing_recovery_orchestrator.dart';
+import '../../algorithms/dynamic_self_healing_disruption_evidence.dart';
 import '../../algorithms/manual_selection_workflow.dart';
 import '../../models/review.dart';
 import '../../models/destination_record.dart';
@@ -36,6 +38,17 @@ class PlanPage extends StatefulWidget {
   final TouristPlanningProfileService? touristPlanningProfileService;
   final EstablishmentDirectoryRepository establishmentDirectoryRepository;
   final QualifiedMogaWorkflowService? qualifiedMogaWorkflow;
+  final DshRecoveryOrchestrator? dshRecoveryOrchestrator;
+  final DshRecoveryOptimizationPlanFactory? dshRecoveryOptimizationPlanFactory;
+  final Future<bool> Function(
+    DshRecoveryProposal proposal,
+    DshAcceptedItineraryContext currentContext,
+  )?
+  revalidateDshProposal;
+  final Future<DshRecoveryResult?> Function(
+    DshAcceptedItineraryContext context,
+  )?
+  reassessWeather;
   final TripConfiguration? initialTrip;
 
   const PlanPage({
@@ -49,6 +62,10 @@ class PlanPage extends StatefulWidget {
     this.establishmentDirectoryRepository =
         const UnconfiguredEstablishmentDirectoryRepository(),
     this.qualifiedMogaWorkflow,
+    this.dshRecoveryOrchestrator,
+    this.dshRecoveryOptimizationPlanFactory,
+    this.revalidateDshProposal,
+    this.reassessWeather,
     this.initialTrip,
   });
 
@@ -833,6 +850,11 @@ class _PlanPageState extends State<PlanPage> with TickerProviderStateMixin {
               record: selected,
               qualifiedWorkflow: widget.qualifiedMogaWorkflow,
               localDraftStore: widget.localDraftStore,
+              dshRecoveryOrchestrator: widget.dshRecoveryOrchestrator,
+              dshRecoveryOptimizationPlanFactory:
+                  widget.dshRecoveryOptimizationPlanFactory,
+              revalidateDshProposal: widget.revalidateDshProposal,
+              reassessWeather: widget.reassessWeather,
             ),
           ),
         );
